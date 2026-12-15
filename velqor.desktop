@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Velqor
+GenericName=Music Player
+Comment=Tocador de música local
+Exec=/home/kelos/velqor/target/release/velqor
+Path=/home/kelos/velqor
+Icon=/home/kelos/velqor/assets/velqor-256.png
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;musica;player;audio;
+StartupNotify=false
+StartupWMClass=Velqor
