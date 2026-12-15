@@ -1,0 +1,436 @@
+use crate::dsp::{EqParams, EqSource};
+use rodio::source::SeekError;
+use rodio::{OutputStream, Sink, Source};
+use rustfft::num_complex::Complex;
+use rustfft::{Fft, FftPlanner};
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const ANALYZER_CAPACITY: usize = 8192;
+const FFT_SIZE: usize = 4096;
+
+struct Analyzer {
+    samples: VecDeque<f32>,
+    rate: u32,
+}
+
+impl Analyzer {
+    fn new() -> Self {
+        Self {
+            samples: VecDeque::with_capacity(ANALYZER_CAPACITY),
+            rate: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    fn push(&mut self, sample: f32, rate: u32) {
+        if rate != self.rate {
+            self.rate = rate;
+        }
+        if self.samples.len() == ANALYZER_CAPACITY {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample.clamp(-1.0, 1.0));
+    }
+
+    fn snapshot(&self, count: usize) -> (Vec<f32>, u32) {
+        let take = self.samples.len().min(count);
+        let start = self.samples.len() - take;
+        (
+            self.samples.iter().skip(start).copied().collect(),
+            self.rate,
+        )
+    }
+}
+
+/// Source adapter that mirrors every sample into a small ring buffer used by
+/// the spectrum analyzer, without touching the audio pipeline itself.
+struct TapSource<S> {
+    inner: S,
+    analyzer: Arc<Mutex<Analyzer>>,
+    frame_sum: f32,
+    frame_filled: u16,
+}
+
+impl<S> TapSource<S> {
+    fn new(inner: S, analyzer: Arc<Mutex<Analyzer>>) -> Self {
+        Self {
+            inner,
+            analyzer,
+            frame_sum: 0.0,
+            frame_filled: 0,
+        }
+    }
+}
+
+impl<S> Iterator for TapSource<S>
+where
+    S: Source<Item = f32>,
+{
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.inner.next()?;
+        let channels = self.inner.channels().max(1);
+        self.frame_sum += sample;
+        self.frame_filled += 1;
+        if self.frame_filled >= channels {
+            if let Ok(mut analyzer) = self.analyzer.lock() {
+                analyzer.push(self.frame_sum / channels as f32, self.inner.sample_rate());
+            }
+            self.frame_sum = 0.0;
+            self.frame_filled = 0;
+        }
+        Some(sample)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl<S> Source for TapSource<S>
+where
+    S: Source<Item = f32>,
+{
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.inner.try_seek(pos)
+    }
+}
+
+/// Reads an audio file that ffmpeg is still writing. At EOF it waits for more
+/// data instead of ending playback, until the final file (or a failure marker)
+/// appears.
+struct GrowingFile {
+    file: File,
+    final_path: PathBuf,
+    failed_path: PathBuf,
+}
+
+impl Read for GrowingFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.file.read(buf)?;
+            if read > 0 {
+                return Ok(read);
+            }
+            if self.final_path.exists() || self.failed_path.exists() {
+                return Ok(0);
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+}
+
+impl Seek for GrowingFile {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
+
+/// FFT do visualizador, log-espaçada de 45 Hz a 16 kHz.
+///
+/// Os buffers vivem aqui entre as chamadas: antes, cada frame do visualizador
+/// alocava e zerava 4096 complexos (32 KB), o que a 60 fps vira ~1,9 MB/s de
+/// alocação contínua só para desenhar as barras.
+pub struct SpectrumAnalyzer {
+    fft: Arc<dyn Fft<f32>>,
+    window: Vec<f32>,
+    buffer: Vec<Complex<f32>>,
+    bands: Vec<f32>,
+}
+
+impl SpectrumAnalyzer {
+    pub fn new() -> Self {
+        let fft = FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE);
+        let window = (0..FFT_SIZE)
+            .map(|i| {
+                let x = std::f32::consts::TAU * i as f32 / (FFT_SIZE - 1) as f32;
+                0.5 * (1.0 - x.cos())
+            })
+            .collect();
+        Self {
+            fft,
+            window,
+            buffer: vec![Complex::new(0.0, 0.0); FFT_SIZE],
+            bands: Vec::new(),
+        }
+    }
+
+    /// Sem amostras suficientes: as barras caem suavemente em vez de piscar.
+    fn decay(&mut self) -> &[f32] {
+        for band in &mut self.bands {
+            *band *= 0.82;
+        }
+        &self.bands
+    }
+
+    /// Atualiza e devolve as barras para as amostras mais recentes.
+    pub fn bars(&mut self, samples: &[f32], rate: u32, bars: usize) -> &[f32] {
+        if bars == 0 {
+            return &[];
+        }
+        if self.bands.len() != bars {
+            self.bands.resize(bars, 0.0);
+        }
+        if samples.len() < 1024 || rate == 0 {
+            return self.decay();
+        }
+
+        for cell in self.buffer.iter_mut() {
+            *cell = Complex::new(0.0, 0.0);
+        }
+        let offset = FFT_SIZE - samples.len().min(FFT_SIZE);
+        for (i, sample) in samples.iter().take(FFT_SIZE).enumerate() {
+            self.buffer[offset + i] = Complex::new(sample * self.window[offset + i], 0.0);
+        }
+        self.fft.process(&mut self.buffer);
+
+        let nyquist = rate as f32 * 0.5;
+        let max_hz = nyquist.min(16_000.0);
+        let min_hz = 45.0f32;
+        let count = self.bands.len();
+        for (band, value) in self.bands.iter_mut().enumerate() {
+            let f0 = min_hz * (max_hz / min_hz).powf(band as f32 / count as f32);
+            let f1 = min_hz * (max_hz / min_hz).powf((band + 1) as f32 / count as f32);
+            let b0 = ((f0 / rate as f32) * FFT_SIZE as f32).floor() as usize;
+            let b1 = (((f1 / rate as f32) * FFT_SIZE as f32).ceil() as usize)
+                .max(b0 + 1)
+                .min(FFT_SIZE / 2);
+            let mut peak = 0.0f32;
+            for bin in b0.min(FFT_SIZE / 2)..b1 {
+                peak = peak.max(self.buffer[bin].norm());
+            }
+            let db = 20.0 * (peak / FFT_SIZE as f32 + 1e-7).log10();
+            let normalized = ((db + 72.0) / 54.0).clamp(0.0, 1.0);
+            // Compensate for the naturally quieter high end a little.
+            let tilt = 1.0 + (band as f32 / count as f32) * 0.55;
+            let target = (normalized * tilt).clamp(0.0, 1.0);
+            *value += (target - *value) * 0.42;
+        }
+        &self.bands
+    }
+}
+
+pub struct AudioPlayer {
+    _stream: OutputStream,
+    handle: rodio::OutputStreamHandle,
+    sink: Sink,
+    analyzer: Arc<Mutex<Analyzer>>,
+    /// FFT do visualizador, com os buffers reaproveitados entre frames.
+    spec: SpectrumAnalyzer,
+    streaming: bool,
+    stream_final: Option<PathBuf>,
+    eq: Arc<Mutex<EqParams>>,
+}
+
+impl AudioPlayer {
+    pub fn new() -> Option<Self> {
+        let (stream, handle) = OutputStream::try_default().ok()?;
+        let sink = Sink::try_new(&handle).ok()?;
+        Some(Self {
+            _stream: stream,
+            handle,
+            sink,
+            analyzer: Arc::new(Mutex::new(Analyzer::new())),
+            spec: SpectrumAnalyzer::new(),
+            streaming: false,
+            stream_final: None,
+            eq: Arc::new(Mutex::new(EqParams::new())),
+        })
+    }
+
+    pub fn load(&mut self, path: &Path) -> bool {
+        self.sink.stop();
+        if let Ok(sink) = Sink::try_new(&self.handle) {
+            self.sink = sink;
+        } else {
+            return false;
+        }
+        if let Ok(mut analyzer) = self.analyzer.lock() {
+            analyzer.clear();
+        }
+        let file = match File::open(path) {
+            Ok(f) => f,
+            Err(_) => return false,
+        };
+        let source = match rodio::Decoder::new(BufReader::new(file)) {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        let source = source.convert_samples::<f32>();
+        let source = EqSource::new(source, Arc::clone(&self.eq));
+        self.sink
+            .append(TapSource::new(source, Arc::clone(&self.analyzer)));
+        self.sink.pause();
+        self.streaming = false;
+        self.stream_final = None;
+        true
+    }
+
+    /// Starts playback from a file that is still being written by ffmpeg. The
+    /// final path (or the failure marker) makes the reader stop at the real end.
+    pub fn load_stream(&mut self, part: &Path, final_path: &Path) -> bool {
+        self.sink.stop();
+        if let Ok(sink) = Sink::try_new(&self.handle) {
+            self.sink = sink;
+        } else {
+            return false;
+        }
+        if let Ok(mut analyzer) = self.analyzer.lock() {
+            analyzer.clear();
+        }
+        let file = match File::open(part) {
+            Ok(f) => f,
+            Err(_) => return false,
+        };
+        let failed_path = part.with_extension("failed");
+        let growing = GrowingFile {
+            file,
+            final_path: final_path.to_path_buf(),
+            failed_path,
+        };
+        let source = match rodio::Decoder::new(BufReader::new(growing)) {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        let source = source.convert_samples::<f32>();
+        let source = EqSource::new(source, Arc::clone(&self.eq));
+        self.sink
+            .append(TapSource::new(source, Arc::clone(&self.analyzer)));
+        self.sink.pause();
+        self.streaming = true;
+        self.stream_final = Some(final_path.to_path_buf());
+        true
+    }
+
+    pub fn play(&self) {
+        self.sink.play();
+    }
+
+    pub fn pause(&self) {
+        self.sink.pause();
+    }
+
+    pub fn position(&self) -> f64 {
+        self.sink.get_pos().as_secs_f64()
+    }
+
+    /// `true` quando tudo que estava na fila do sink já tocou, ou seja, o
+    /// áudio acabou de verdade (independe da duração dos metadados).
+    pub fn finished(&self) -> bool {
+        self.sink.empty()
+    }
+
+    pub fn seek(&self, secs: f64) -> bool {
+        if self.streaming
+            && !self
+                .stream_final
+                .as_ref()
+                .map(|path| path.exists())
+                .unwrap_or(false)
+        {
+            return false;
+        }
+        self.sink
+            .try_seek(Duration::from_secs_f64(secs.max(0.0)))
+            .is_ok()
+    }
+
+    pub fn volume(&self, v: f32) {
+        self.sink.set_volume(v);
+    }
+
+    /// Atualiza o equalizador e a normalização em tempo real.
+    pub fn set_eq(&self, enabled: bool, gains: [f32; crate::dsp::BAND_COUNT], normalize: bool) {
+        if let Ok(mut eq) = self.eq.lock() {
+            eq.set(enabled, gains, normalize);
+        }
+    }
+
+    pub fn set_speed(&self, v: f32) {
+        self.sink.set_speed(v);
+    }
+
+    /// Real FFT spectrum, log-spaced from 45 Hz to 16 kHz.
+    pub fn spectrum(&mut self, bars: usize) -> Vec<f32> {
+        let (samples, rate) = match self.analyzer.lock() {
+            Ok(analyzer) => analyzer.snapshot(FFT_SIZE),
+            Err(_) => return self.spec.decay().to_vec(),
+        };
+        self.spec.bars(&samples, rate, bars).to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn senoide() -> Vec<f32> {
+        (0..FFT_SIZE)
+            .map(|i| ((i as f32) * 0.01).sin() * 0.5)
+            .collect()
+    }
+
+    #[test]
+    fn espectro_devolve_as_barras_pedidas() {
+        let mut spec = SpectrumAnalyzer::new();
+        let bars = spec.bars(&senoide(), 44_100, 84).to_vec();
+        assert_eq!(bars.len(), 84);
+        assert!(bars.iter().any(|b| *b > 0.0), "senóide precisa gerar energia");
+        assert!(bars.iter().all(|b| (0.0..=1.0).contains(b)));
+    }
+
+    #[test]
+    fn silencio_faz_as_barras_cairem() {
+        let mut spec = SpectrumAnalyzer::new();
+        let cheio = spec.bars(&senoide(), 44_100, 84).to_vec();
+        // Menos de 1024 amostras: sem FFT, só o decaimento.
+        let vazio = spec.bars(&[], 44_100, 84).to_vec();
+        // Nenhuma barra pode subir, e as que tinham energia caem.
+        assert!(vazio.iter().zip(&cheio).all(|(a, b)| a <= b));
+        let soma = |bars: &[f32]| bars.iter().sum::<f32>();
+        assert!(soma(&vazio) < soma(&cheio));
+    }
+
+    #[test]
+    fn zero_barras_nao_quebra() {
+        let mut spec = SpectrumAnalyzer::new();
+        assert!(spec.bars(&senoide(), 44_100, 0).is_empty());
+    }
+}
+
+pub fn is_audio_file(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    matches!(
+        ext.as_str(),
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" | "opus"
+    )
+}
