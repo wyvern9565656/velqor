@@ -162,13 +162,22 @@ O `ffmpeg` é usado como alternativa quando o YouTube não oferece o áudio dire
 
 ## Compilando do código-fonte
 
-Você precisa de um Rust recente e das bibliotecas nativas de áudio, janela e WebView.
+O Velqor é Rust puro e compila em qualquer distribuição Linux que tenha um Rust recente e as bibliotecas nativas de áudio, janela e WebView. Os nomes dos pacotes mudam de distro para distro; abaixo estão as receitas mais comuns (e qualquer derivado delas, como Manjaro, Garuda, Linux Mint, Pop!_OS etc.).
 
-**Arch / EndeavourOS**
+**Arch e derivados (EndeavourOS, Manjaro, Garuda…)**
 
 ```sh
 sudo pacman -S --needed base-devel alsa-lib libx11 wayland libxkbcommon gtk3 webkit2gtk-4.1 dbus openssl ffmpeg
 ```
+
+**Fedora**
+
+```sh
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel libX11-devel wayland-devel \
+  libxkbcommon-devel gtk3-devel webkit2gtk4.1-devel dbus-devel openssl-devel fontconfig-devel ffmpeg-free
+```
+
+O `ffmpeg-free` já vem nos repositórios do Fedora; se quiser o pacote completo, instale `ffmpeg` pelo RPM Fusion.
 
 **Debian / Ubuntu**
 
@@ -176,6 +185,8 @@ sudo pacman -S --needed base-devel alsa-lib libx11 wayland libxkbcommon gtk3 web
 sudo apt install build-essential pkg-config libasound2-dev libx11-dev libwayland-dev \
   libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev libssl-dev ffmpeg
 ```
+
+> Nas outras distros, procure os pacotes equivalentes de desenvolvimento (`alsa-lib`, `libX11`, `wayland`, `libxkbcommon`, `gtk3`, `webkit2gtk-4.1`, `dbus`, `openssl`, `fontconfig`) e o `pkg-config`. O `wry`/`tao` são compilados junto mesmo para gerar só o `velqor`, então `gtk3` e `webkit2gtk-4.1` são necessários na compilação; em contrapartida, o binário `velqor` pronto não precisa do webkit2gtk em tempo de execução.
 
 Depois:
 
