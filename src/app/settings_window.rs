@@ -30,7 +30,7 @@ impl VelqorApp {
             .backdrop_color(theme.overlay)
             .show(ui.ctx(), |ui| {
                 let width = 788.0;
-                let height = 566.0;
+                let height = 700.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
                 let p = ui.painter().clone();
                 let p = &p;
