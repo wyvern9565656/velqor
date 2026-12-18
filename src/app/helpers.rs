@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::model::Track;
 use std::path::Path;
 
@@ -11,9 +12,9 @@ pub(crate) fn greeting() -> &'static str {
         libc::localtime_r(&secs, &mut tm);
     }
     match tm.tm_hour {
-        5..=11 => "Bom dia",
-        12..=17 => "Boa tarde",
-        _ => "Boa noite",
+        5..=11 => tr("Bom dia"),
+        12..=17 => tr("Boa tarde"),
+        _ => tr("Boa noite"),
     }
 }
 

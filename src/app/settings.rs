@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::ui::{self, Theme, Weight};
 use eframe::egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 
@@ -5,12 +6,12 @@ pub(crate) fn draw_shortcuts(ui: &mut Ui, body: Rect, theme: &Theme) {
     let p = ui.painter().clone();
     let p = &p;
     let rows = [
-        ("Tocar / pausar", "Espaço"),
-        ("Faixa anterior", "←"),
-        ("Próxima faixa", "→"),
-        ("Buscar na biblioteca", "Ctrl F"),
-        ("Abrir ajustes", "F3"),
-        ("Fechar ajustes", "Esc"),
+        (tr("Tocar / pausar"), tr("Espaço")),
+        (tr("Faixa anterior"), "←"),
+        (tr("Próxima faixa"), "→"),
+        (tr("Buscar na biblioteca"), "Ctrl F"),
+        (tr("Abrir ajustes"), "F3"),
+        (tr("Fechar ajustes"), "Esc"),
     ];
     for (i, (label, key)) in rows.iter().enumerate() {
         let y = body.top() + i as f32 * 46.0;

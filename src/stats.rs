@@ -1,6 +1,7 @@
 //! Estatísticas de escuta: registro das reproduções e a página com gráfico de
 //! pizza (cada fatia mostra o pedaço da foto do artista/capa correspondente).
 
+use crate::i18n::tr;
 use crate::app::{CoverArt, VelqorApp, CONTENT_X, RIGHT_PAD};
 use crate::model::{Track, TrackSource};
 use crate::storage::config_dir;
@@ -144,7 +145,7 @@ fn aggregate(events: &[PlayEvent], period: Period, kind: Kind) -> (Vec<Item>, Su
             Kind::Tracks => (e.id.clone(), e.title.clone(), e.artist.clone()),
             Kind::Albums => (
                 format!("{}|{}", e.album.to_lowercase(), e.artist.to_lowercase()),
-                if e.album.is_empty() { "Sem álbum".to_string() } else { e.album.clone() },
+                if e.album.is_empty() { tr("Sem álbum").to_string() } else { e.album.clone() },
                 e.artist.clone(),
             ),
         };
@@ -358,10 +359,10 @@ impl VelqorApp {
 
         // ---- Resumo ----
         let cards = [
-            ("TEMPO OUVIDO", fmt_hours(sum.secs)),
-            ("REPRODUÇÕES", sum.plays.to_string()),
-            ("ARTISTAS", sum.artists.to_string()),
-            ("MÚSICAS", sum.tracks.to_string()),
+            (tr("TEMPO OUVIDO"), fmt_hours(sum.secs)),
+            (tr("REPRODUÇÕES"), sum.plays.to_string()),
+            (tr("ARTISTAS"), sum.artists.to_string()),
+            (tr("MÚSICAS"), sum.tracks.to_string()),
         ];
         let gap = 10.0;
         let cw = (width - gap * 3.0) / 4.0;
@@ -384,7 +385,7 @@ impl VelqorApp {
         // ---- Filtros ----
         let fy = top + 72.0;
         let mut x = left;
-        for (i, label) in ["Artistas", "Músicas", "Álbuns"].into_iter().enumerate() {
+        for (i, label) in [tr("Artistas"), tr("Músicas"), tr("Álbuns")].into_iter().enumerate() {
             let r = Rect::from_min_size(Pos2::new(x, fy), Vec2::new(86.0, 28.0));
             if chip(ui, r, label, self.stats_kind as usize == i, theme, "kind") {
                 self.stats_kind = i as u8;
@@ -392,7 +393,7 @@ impl VelqorApp {
             x += 94.0;
         }
         let mut x = right;
-        for (i, label) in [(2usize, "7 dias"), (1, "30 dias"), (0, "Sempre")] {
+        for (i, label) in [(2usize, tr("7 dias")), (1, tr("30 dias")), (0, tr("Sempre"))] {
             let r = Rect::from_min_max(Pos2::new(x - 78.0, fy), Pos2::new(x, fy + 28.0));
             if chip(ui, r, label, self.stats_period as usize == i, theme, "period") {
                 self.stats_period = i as u8;
@@ -407,7 +408,7 @@ impl VelqorApp {
             text_center(
                 p,
                 area.center(),
-                "Ouça algumas músicas (30 s ou mais) para ver suas estatísticas aqui.",
+                tr("Ouça algumas músicas (30 s ou mais) para ver suas estatísticas aqui."),
                 12.0,
                 Weight::Regular,
                 theme.text_faint,
@@ -415,24 +416,19 @@ impl VelqorApp {
             return;
         }
 
-        // Até 5 fatias + "Outros".
+        // A pizza mostra só o top 5, fechando os 100% entre eles. O resto não vira
+        // uma fatia "Outros": uma linha embaixo da legenda diz quantos ficaram
+        // de fora e quanto das reproduções o top representa.
         let shown = items.len().min(5);
-        let total: u32 = items.iter().map(|i| i.plays).sum();
-        let others: u32 = items.iter().skip(shown).map(|i| i.plays).sum();
-        let mut slices: Vec<(String, String, u32, Option<usize>)> = items
+        let all_plays: u32 = items.iter().map(|i| i.plays).sum();
+        let total: u32 = items.iter().take(shown).map(|i| i.plays).sum();
+        let slices: Vec<(String, String, u32, Option<usize>)> = items
             .iter()
             .take(shown)
             .enumerate()
             .map(|(i, it)| (it.label.clone(), it.sub.clone(), it.plays, Some(i)))
             .collect();
-        if others > 0 {
-            slices.push((
-                format!("Outros ({})", items.len() - shown),
-                String::new(),
-                others,
-                None,
-            ));
-        }
+        let footer_h = if items.len() > shown { 20.0 } else { 0.0 };
 
         // Pede fotos/capas do que aparece (artistas: foto do canal; demais: capa).
         let mut want_images: Vec<(String, Option<String>)> = Vec::new();
@@ -535,7 +531,7 @@ impl VelqorApp {
         // Legenda.
         let lx = center.x + radius + 44.0;
         let lw = (right - lx).max(180.0);
-        let row_h = ((area.height() - 6.0) / slices.len() as f32).clamp(40.0, 52.0);
+        let row_h = ((area.height() - 6.0 - footer_h) / slices.len() as f32).clamp(40.0, 52.0);
         let mut ly = area.top() + 4.0;
         for (i, s) in slices.iter().enumerate() {
             let row = Rect::from_min_size(Pos2::new(lx, ly), Vec2::new(lw, row_h - 6.0));
@@ -608,12 +604,31 @@ impl VelqorApp {
             text_right(
                 p,
                 Pos2::new(row.right() - 14.0, row.center().y + 2.0),
-                format!("{} {}", s.2, if s.2 == 1 { "vez" } else { "vezes" }),
+                format!("{} {}", s.2, if s.2 == 1 { tr("vez") } else { tr("vezes") }),
                 9.5,
                 Weight::Regular,
                 theme.text_faint,
             );
             ly += row_h;
+        }
+        if items.len() > shown {
+            let noun = match kind {
+                Kind::Artists => tr("artistas"),
+                Kind::Tracks => tr("músicas"),
+                Kind::Albums => tr("álbuns"),
+            };
+            text(
+                p,
+                Pos2::new(lx + 4.0, ly + 1.0),
+                crate::tr_fmt!(
+                    "Top {shown} de {} {noun} · {:.0}% das reproduções", "Top {shown} of {} {noun} · {:.0}% of plays", "Top {shown} de {} {noun} · {:.0}% de las reproducciones",
+                    items.len(),
+                    total as f32 / all_plays.max(1) as f32 * 100.0
+                ),
+                10.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
         }
         let _ = font;
     }

@@ -8,6 +8,7 @@
 //! tentativas de conexão falham em silêncio e são repetidas a cada poucos
 //! segundos, sem travar a UI.
 
+use crate::i18n::tr;
 use crate::model::Track;
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -148,7 +149,7 @@ fn activity(now: &Now) -> activity::Activity<'_> {
         .small_image(APP_ASSET)
         .small_text("Velqor")
         .large_text(if now.album.trim().is_empty() {
-            "Ouvindo no Velqor".to_string()
+            tr("Ouvindo no Velqor").to_string()
         } else {
             clip(&now.album, 128)
         });

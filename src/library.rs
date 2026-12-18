@@ -102,6 +102,23 @@ pub fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
     tag.pictures().first().map(|pic| pic.data().to_vec())
 }
 
+/// Duração real de um arquivo de áudio, em segundos. Tenta as propriedades do
+/// lofty e, se vierem zeradas (comum em AAC/ADTS e MP3 sem cabeçalho VBR), pergunta
+/// ao decoder. `None` quando nenhum dos dois sabe.
+pub fn probe_duration(path: &Path) -> Option<f64> {
+    if let Ok(probe) = Probe::open(path).and_then(|p| p.read()) {
+        let d = probe.properties().duration().as_secs_f64();
+        if d > 1.0 {
+            return Some(d);
+        }
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let decoder = rodio::Decoder::new(std::io::BufReader::new(file)).ok()?;
+    rodio::Source::total_duration(&decoder)
+        .map(|d| d.as_secs_f64())
+        .filter(|d| *d > 1.0)
+}
+
 /// Metadados de um arquivo (tags via lofty, com fallback para o nome).
 pub fn read_track(path: &Path) -> Track {
     let mut title = path
@@ -145,7 +162,12 @@ pub fn read_track(path: &Path) -> Track {
         title,
         artist,
         album,
-        duration: if duration > 0.0 { duration } else { 180.0 },
+        duration: if duration > 1.0 {
+            duration
+        } else {
+            // Última chance antes do palpite de 3 minutos.
+            probe_duration(path).unwrap_or(180.0)
+        },
         format: format_name(path),
         sample_rate,
         bits,

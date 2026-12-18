@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::app::{paint_track_list, CoverArt, VelqorApp, CONTENT_X, RIGHT_PAD};
 use std::collections::HashMap;
 use crate::model::{Track, UserPlaylist};
@@ -14,7 +15,7 @@ impl VelqorApp {
     pub(crate) fn create_playlist(&mut self, name: String) -> String {
         let name = name.trim().to_string();
         let name = if name.is_empty() {
-            "Nova playlist".to_string()
+            tr("Nova playlist").to_string()
         } else {
             name
         };
@@ -46,13 +47,13 @@ impl VelqorApp {
             return;
         };
         if pl.tracks.iter().any(|t| t.id == track.id) {
-            self.set_status("Já está nessa playlist");
+            self.set_status(tr("Já está nessa playlist"));
             return;
         }
         let name = pl.name.clone();
         pl.tracks.push(track);
         self.persist_playlists();
-        self.set_status(format!("Adicionada em {name}"));
+        self.set_status(crate::tr_fmt!("Adicionada em {name}", "Added to {name}", "Añadida a {name}"));
     }
 
     pub(crate) fn remove_from_playlist(&mut self, id: &str, track: &Track) {
@@ -61,7 +62,7 @@ impl VelqorApp {
         };
         pl.tracks.retain(|t| t.id != track.id);
         self.persist_playlists();
-        self.set_status("Removida da playlist");
+        self.set_status(tr("Removida da playlist"));
     }
 
     pub(crate) fn open_user_playlist(&mut self, id: String) {
@@ -76,7 +77,7 @@ impl VelqorApp {
             self.user_playlist_id = None;
         }
         self.persist_playlists();
-        self.set_status("Playlist removida");
+        self.set_status(tr("Playlist removida"));
     }
 
     /// Página "Playlists": lista as playlists do usuário e o botão de criar.
@@ -108,7 +109,7 @@ impl VelqorApp {
                 .show(ui, |ui| {
                     ui.set_width(width);
                     let btn = Rect::from_min_size(ui.cursor().min, Vec2::new(160.0, 32.0));
-                    if ui::button(ui, btn, "＋  Nova playlist", ui::ButtonKind::Primary, theme).clicked()
+                    if ui::button(ui, btn, tr("＋  Nova playlist"), ui::ButtonKind::Primary, theme).clicked()
                     {
                         create = true;
                     }
@@ -116,7 +117,7 @@ impl VelqorApp {
                     // para o texto vazio não cair por cima do botão.
                     ui.allocate_space(Vec2::new(width, 42.0));
                     if list.is_empty() {
-                        let msg = "Você ainda não tem playlists. Crie uma e adicione faixas pelo clique direito em qualquer música.";
+                        let msg = tr("Você ainda não tem playlists. Crie uma e adicione faixas pelo clique direito em qualquer música.");
                         let galley = ui.painter().layout(
                             msg.to_string(),
                             ui::font(11.5, Weight::Regular),
@@ -175,7 +176,7 @@ impl VelqorApp {
                             format!(
                                 "{} {} · {}",
                                 count,
-                                if count == 1 { "faixa" } else { "faixas" },
+                                if count == 1 { tr("faixa") } else { tr("faixas") },
                                 playlist_duration(total)
                             ),
                             10.0,
@@ -202,9 +203,9 @@ impl VelqorApp {
                                 Pos2::new(bg.right() - 36.0, bg.center().y),
                                 Vec2::new(56.0, 28.0),
                             );
-                            if ui::button(ui, yes, "Apagar", ui::ButtonKind::Primary, theme).clicked() {
+                            if ui::button(ui, yes, tr("Apagar"), ui::ButtonKind::Primary, theme).clicked() {
                                 delete = Some(pl.id.clone());
-                            } else if ui::button(ui, no, "Não", ui::ButtonKind::Outline, theme).clicked() {
+                            } else if ui::button(ui, no, tr("Não"), ui::ButtonKind::Outline, theme).clicked() {
                                 ask_delete = Some(None);
                             }
                             continue;
@@ -336,7 +337,7 @@ impl VelqorApp {
         let summary = format!(
             "{} {} · {}",
             tracks.len(),
-            if tracks.len() == 1 { "faixa" } else { "faixas" },
+            if tracks.len() == 1 { tr("faixa") } else { tr("faixas") },
             playlist_duration(total)
         );
 
@@ -365,7 +366,7 @@ impl VelqorApp {
                     let (btn_row, _) =
                         ui.allocate_exact_size(Vec2::new(width.min(330.0), 30.0), Sense::hover());
                     let btn = Rect::from_min_size(btn_row.min, Vec2::new(150.0, 30.0));
-                    if ui::button(ui, btn, "▶  Tocar playlist", ui::ButtonKind::Primary, theme)
+                    if ui::button(ui, btn, tr("▶  Tocar playlist"), ui::ButtonKind::Primary, theme)
                         .clicked()
                         && !tracks.is_empty()
                     {
@@ -373,7 +374,7 @@ impl VelqorApp {
                     }
                     let shuffle_btn =
                         Rect::from_min_size(btn.right_top() + Vec2::new(10.0, 0.0), Vec2::new(140.0, 30.0));
-                    if ui::button(ui, shuffle_btn, "⇄  Aleatório", ui::ButtonKind::Outline, theme)
+                    if ui::button(ui, shuffle_btn, tr("⇄  Aleatório"), ui::ButtonKind::Outline, theme)
                         .clicked()
                         && !tracks.is_empty()
                     {
@@ -383,7 +384,7 @@ impl VelqorApp {
                     if tracks.is_empty() {
                         ui.label(
                             egui::RichText::new(
-                                "Playlist vazia. Clique com o botão direito em uma música para adicioná-la aqui.",
+                                tr("Playlist vazia. Clique com o botão direito em uma música para adicioná-la aqui."),
                             )
                             .size(11.5)
                             .color(theme.text_faint),
@@ -436,7 +437,7 @@ impl VelqorApp {
             self.shuffle = true;
             let start = (self.next_random() as usize) % tracks.len().max(1);
             self.play_queue(tracks.clone(), start, crate::app::Page::UserPlaylist);
-            self.set_status("Modo aleatório ativado");
+            self.set_status(tr("Modo aleatório ativado"));
         }
         if let Some(i) = play {
             self.play_queue(tracks.clone(), i, crate::app::Page::UserPlaylist);
@@ -466,13 +467,13 @@ impl VelqorApp {
                     .show(ui, |ui| {
                         ui.set_width(size.x - 28.0);
                         ui.label(
-                            egui::RichText::new("Nova playlist")
+                            egui::RichText::new(tr("Nova playlist"))
                                 .size(13.0)
                                 .color(theme.text),
                         );
                         ui.add_space(6.0);
                         let edit = egui::TextEdit::singleline(&mut self.playlist_name)
-                            .hint_text("Nome da playlist")
+                            .hint_text(tr("Nome da playlist"))
                             .desired_width(f32::INFINITY)
                             .text_color(theme.text);
                         let resp = ui.add(edit);
@@ -482,10 +483,10 @@ impl VelqorApp {
                         }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
-                            if ui.button("Cancelar").clicked() {
+                            if ui.button(tr("Cancelar")).clicked() {
                                 close = true;
                             }
-                            if ui.button("Criar").clicked()
+                            if ui.button(tr("Criar")).clicked()
                                 || (resp.lost_focus()
                                     && ctx.input(|i| i.key_pressed(egui::Key::Enter)))
                             {
@@ -525,7 +526,7 @@ impl VelqorApp {
                 self.selected = pos;
             }
         }
-        self.set_status("Fila reordenada");
+        self.set_status(tr("Fila reordenada"));
     }
 
     /// Remove uma faixa da fila pelo índice.
@@ -545,7 +546,7 @@ impl VelqorApp {
             if let Some(a) = &self.audio {
                 a.pause();
             }
-            self.set_status("Fila vazia");
+            self.set_status(tr("Fila vazia"));
             return;
         }
         self.selected = self.selected.min(self.tracks.len() - 1);
@@ -558,7 +559,7 @@ impl VelqorApp {
                 a.play();
             }
         }
-        self.set_status("Removida da fila");
+        self.set_status(tr("Removida da fila"));
     }
 }
 

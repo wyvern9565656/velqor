@@ -1,6 +1,7 @@
 //! Cache de áudio do YouTube Music: opcional (desligado por padrão), com
 //! limite de tamanho, remoção das faixas mais antigas e lista offline.
 
+use crate::i18n::tr;
 use crate::app::{Page, VelqorApp};
 use crate::model::{Track, TrackSource};
 use crate::storage::config_dir;
@@ -239,7 +240,7 @@ impl VelqorApp {
         self.cache_index.entries.retain(|e| e.track.path.exists());
         save_index(&self.cache_index);
         self.cache_usage = usage_bytes();
-        self.set_status(format!("Cache limpo ({} liberados)", format_bytes(removed)));
+        self.set_status(crate::tr_fmt!("Cache limpo ({} liberados)", "Cache cleared ({} freed)", "Caché limpiada ({} liberados)", format_bytes(removed)));
         if self.page == Page::Offline {
             self.tracks = self.offline_tracks();
         }
@@ -282,11 +283,11 @@ impl VelqorApp {
         let enabled = self.draft.cache_enabled;
         let row = Rect::from_min_size(body.min, Vec2::new(w, 56.0));
         p.rect(row, CornerRadius::same(8), theme.panel_hi, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
-        text(p, Pos2::new(row.left() + 16.0, row.top() + 12.0), "Guardar músicas no cache", 11.5, Weight::Medium, theme.text);
+        text(p, Pos2::new(row.left() + 16.0, row.top() + 12.0), tr("Guardar músicas no cache"), 11.5, Weight::Medium, theme.text);
         text(
             p,
             Pos2::new(row.left() + 16.0, row.top() + 31.0),
-            "Ouça offline e comece mais rápido as faixas já tocadas",
+            tr("Ouça offline e comece mais rápido as faixas já tocadas"),
             9.5,
             Weight::Regular,
             theme.text_faint,
@@ -306,11 +307,11 @@ impl VelqorApp {
         let uy = row.bottom() + 20.0;
         let limit_mb = self.draft.cache_limit_mb.max(MIN_LIMIT_MB);
         let used = self.cache_usage;
-        text(p, Pos2::new(body.left(), uy), "Em uso", 10.5, Weight::Medium, theme.text_dim);
+        text(p, Pos2::new(body.left(), uy), tr("Em uso"), 10.5, Weight::Medium, theme.text_dim);
         text_right(
             p,
             Pos2::new(body.right(), uy),
-            format!("{} de {}", format_bytes(used), format_limit(limit_mb)),
+            crate::tr_fmt!("{} de {}", "{} of {}", "{} de {}", format_bytes(used), format_limit(limit_mb)),
             10.5,
             Weight::Medium,
             theme.accent,
@@ -326,7 +327,7 @@ impl VelqorApp {
 
         // Limite.
         let ly = bar.bottom() + 26.0;
-        text(p, Pos2::new(body.left(), ly), "Limite de espaço", 10.5, Weight::Medium, dim);
+        text(p, Pos2::new(body.left(), ly), tr("Limite de espaço"), 10.5, Weight::Medium, dim);
         let mut x = body.left();
         let chip_y = ly + 22.0;
         for (mb, label) in PRESETS_MB {
@@ -355,7 +356,7 @@ impl VelqorApp {
 
         // Valor personalizado: número + unidade.
         let cy = chip_y + 44.0;
-        text(p, Pos2::new(body.left(), cy + 6.0), "Personalizado", 10.0, Weight::Regular, dim);
+        text(p, Pos2::new(body.left(), cy + 6.0), tr("Personalizado"), 10.0, Weight::Regular, dim);
         let input = Rect::from_min_size(Pos2::new(body.left() + 100.0, cy), Vec2::new(90.0, 28.0));
         p.rect(input, CornerRadius::same(6), theme.panel, Stroke::new(1.0, theme.border), StrokeKind::Inside);
         let edit = egui::TextEdit::singleline(&mut self.cache_limit_text)
@@ -407,14 +408,14 @@ impl VelqorApp {
         let evict = self.draft.cache_evict_old;
         let erow = Rect::from_min_size(Pos2::new(body.left(), ey), Vec2::new(w, 56.0));
         p.rect(erow, CornerRadius::same(8), theme.panel_hi, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
-        text(p, Pos2::new(erow.left() + 16.0, erow.top() + 12.0), "Apagar músicas antigas", 11.5, Weight::Medium, if enabled { theme.text } else { theme.text_dim });
+        text(p, Pos2::new(erow.left() + 16.0, erow.top() + 12.0), tr("Apagar músicas antigas"), 11.5, Weight::Medium, if enabled { theme.text } else { theme.text_dim });
         text(
             p,
             Pos2::new(erow.left() + 16.0, erow.top() + 31.0),
             if evict {
-                "Ao encher, remove as menos ouvidas para abrir espaço"
+                tr("Ao encher, remove as menos ouvidas para abrir espaço")
             } else {
-                "Ao encher, para de guardar faixas novas (nada é apagado)"
+                tr("Ao encher, para de guardar faixas novas (nada é apagado)")
             },
             9.5,
             Weight::Regular,
@@ -432,13 +433,13 @@ impl VelqorApp {
         // Limpar agora.
         let by = erow.bottom() + 16.0;
         let btn = Rect::from_min_size(Pos2::new(body.left(), by), Vec2::new(150.0, 30.0));
-        if ui::button(ui, btn, "Limpar cache agora", ui::ButtonKind::Outline, theme).clicked() {
+        if ui::button(ui, btn, tr("Limpar cache agora"), ui::ButtonKind::Outline, theme).clicked() {
             self.clear_cache();
         }
         text(
             p,
             Pos2::new(btn.right() + 14.0, btn.center().y - 6.0),
-            "Suas faixas offline ficam na página Offline",
+            tr("Suas faixas offline ficam na página Offline"),
             9.5,
             Weight::Regular,
             theme.text_faint,

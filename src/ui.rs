@@ -360,6 +360,7 @@ pub enum Icon {
     Offline,
     HeartFilled,
     More,
+    Globe,
 }
 
 /// Contorno fechado do coração, centrado em `c`; `w` é a largura do desenho.
@@ -553,6 +554,18 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
             }
             p.add(Shape::mesh(mesh));
             p.add(Shape::closed_line(pts, Stroke::new(1.2, color)));
+        }
+        Icon::Globe => {
+            let r = s * 0.38;
+            p.circle_stroke(c, r, st);
+            line(vec![c - Vec2::new(r, 0.0), c + Vec2::new(r, 0.0)]);
+            let meridian: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let a = i as f32 / 24.0 * TAU;
+                    c + Vec2::new(a.cos() * r * 0.45, a.sin() * r)
+                })
+                .collect();
+            p.add(Shape::closed_line(meridian, st));
         }
         Icon::More => {
             // Três bolinhas na horizontal.

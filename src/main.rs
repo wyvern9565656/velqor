@@ -6,6 +6,8 @@ mod stats;
 mod discord;
 mod dsp;
 mod eq;
+mod i18n;
+mod i18n_table;
 mod index;
 mod library;
 mod lyrics;

@@ -113,15 +113,22 @@ fn sync_at(dirs: &[PathBuf], db: &Path) -> Vec<Track> {
     };
 
     let mut known: HashMap<String, (u64, u64)> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT path, mtime, size FROM tracks") {
+    // Linhas guardadas com exatamente 180 s são o palpite antigo de "duração
+    // desconhecida": relê o arquivo para pegar o tempo real.
+    let mut guessed: HashSet<String> = HashSet::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT path, mtime, size, duration FROM tracks") {
         if let Ok(rows) = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, i64>(1)? as u64,
                 r.get::<_, i64>(2)? as u64,
+                r.get::<_, f64>(3)?,
             ))
         }) {
             for row in rows.flatten() {
+                if (row.3 - 180.0).abs() < f64::EPSILON {
+                    guessed.insert(row.0.clone());
+                }
                 known.insert(row.0, (row.1, row.2));
             }
         }
@@ -136,7 +143,7 @@ fn sync_at(dirs: &[PathBuf], db: &Path) -> Vec<Track> {
     if let Ok(tx) = conn.transaction() {
         for (path, mtime, size) in &files {
             let key = path.to_string_lossy().into_owned();
-            if known.get(&key) == Some(&(*mtime, *size)) {
+            if known.get(&key) == Some(&(*mtime, *size)) && !guessed.contains(&key) {
                 // Já indexado; só volta a valer se havia sido marcado removido.
                 let _ = tx.execute(
                     "UPDATE tracks SET deleted = 0 WHERE path = ?1 AND deleted = 1",
