@@ -6,6 +6,7 @@
 //! já guardou em `rustypipe_cache.json`: o `SAPISIDHASH` é montado a partir do
 //! `SAPISID` do cofre, exatamente como a própria página do YT Music faz.
 
+use crate::i18n::tr;
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
@@ -35,22 +36,22 @@ fn session() -> Result<Session, String> {
         .join("rustypipe")
         .join("rustypipe_cache.json");
     let text = std::fs::read_to_string(&path).map_err(|_| {
-        "Conecte sua conta do YouTube Music primeiro (Ajustes ▸ Conta).".to_string()
+        tr("Conecte sua conta do YouTube Music primeiro (Ajustes ▸ Conta).").to_string()
     })?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "Não consegui ler a sessão do YouTube Music.".to_string())?;
+        .map_err(|_| tr("Não consegui ler a sessão do YouTube Music.").to_string())?;
     let auth = value
         .get("auth_cookie")
         .filter(|v| !v.is_null())
-        .ok_or_else(|| "Conecte sua conta do YouTube Music primeiro.".to_string())?;
+        .ok_or_else(|| tr("Conecte sua conta do YouTube Music primeiro.").to_string())?;
     let cookie = auth
         .get("cookie")
         .and_then(Value::as_str)
         .filter(|c| !c.is_empty())
-        .ok_or_else(|| "Sessão do YouTube Music sem cookie. Reconecte a conta.".to_string())?
+        .ok_or_else(|| tr("Sessão do YouTube Music sem cookie. Reconecte a conta.").to_string())?
         .to_string();
     let sapisid = cookie_value(&cookie, &["SAPISID", "__Secure-3PAPISID"])
-        .ok_or_else(|| "Cookie do YouTube sem SAPISID. Reconecte a conta.".to_string())?;
+        .ok_or_else(|| tr("Cookie do YouTube sem SAPISID. Reconecte a conta.").to_string())?;
     let authuser = auth
         .get("session_index")
         .and_then(Value::as_str)
@@ -124,7 +125,7 @@ async fn post_at(
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .build()
-        .map_err(|e| format!("Falha ao preparar a conexão: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Falha ao preparar a conexão: {e}", "Failed to prepare the connection: {e}", "Error al preparar la conexión: {e}"))?;
     let url = format!("{origin}/youtubei/v1/{path}?prettyPrint=false");
     let response = client
         .post(url)
@@ -141,14 +142,14 @@ async fn post_at(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Falha de rede: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Falha de rede: {e}", "Network error: {e}", "Error de red: {e}"))?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err("O YouTube recusou a sessão. Reconecte sua conta nos Ajustes.".into());
+        return Err(tr("O YouTube recusou a sessão. Reconecte sua conta nos Ajustes.").into());
     }
     if !status.is_success() {
-        return Err(format!("O YouTube recusou a ação ({status})."));
+        return Err(crate::tr_fmt!("O YouTube recusou a ação ({status}).", "YouTube refused the action ({status}).", "YouTube rechazó la acción ({status})."));
     }
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
 }

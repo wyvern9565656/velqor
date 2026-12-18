@@ -8,6 +8,7 @@ pub(crate) enum Tab {
     Audio,
     Cache,
     Shortcuts,
+    Language,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

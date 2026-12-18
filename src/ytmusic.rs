@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::model::{
     AlbumCard, AlbumView, ArtistCard, ArtistView, CommentView, PlaylistCard, PlaylistView,
     SearchResults, Track, TrackSource,
@@ -7,7 +8,7 @@ use rustypipe::model::richtext::ToPlaintext;
 use rustypipe::model::{
     AlbumItem, AlbumType, ArtistId, ArtistItem, MusicItem, MusicPlaylistItem, Thumbnail, TrackItem,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use tokio::sync::mpsc as tokio_mpsc;
@@ -20,6 +21,8 @@ pub enum YtCommand {
     Search(String),
     Suggest(String),
     SuggestArtists(String),
+    /// Resultados rápidos (faixas, artistas, álbuns com capa) para o dropdown da busca.
+    SuggestResults(String),
     Artist(String),
     Album(String),
     Playlist(String),
@@ -69,6 +72,12 @@ pub enum YtEvent {
         query: String,
         terms: Vec<String>,
     },
+    QuickResults {
+        query: String,
+        tracks: Vec<Track>,
+        artists: Vec<ArtistCard>,
+        albums: Vec<AlbumCard>,
+    },
     ArtistSuggestions {
         query: String,
         artists: Vec<ArtistCard>,
@@ -89,6 +98,11 @@ pub enum YtEvent {
         channel_id: String,
         follow: bool,
         result: Result<(), String>,
+    },
+    /// Duração real da faixa, vinda do player do YouTube assim que o stream começa.
+    StreamDuration {
+        id: String,
+        secs: f64,
     },
     StreamPartial {
         id: String,
@@ -153,8 +167,8 @@ impl YtService {
                 {
                     Ok(rt) => rt,
                     Err(err) => {
-                        let _ = events.send(YtEvent::Error(format!(
-                            "Falha ao iniciar o serviço do YouTube: {err}"
+                        let _ = events.send(YtEvent::Error(crate::tr_fmt!(
+                            "Falha ao iniciar o serviço do YouTube: {err}", "Failed to start the YouTube service: {err}", "Error al iniciar el servicio de YouTube: {err}"
                         )));
                         return;
                     }
@@ -164,11 +178,14 @@ impl YtService {
                     let storage = data_dir().join("rustypipe");
                     let _ = std::fs::create_dir_all(&storage);
                     secure_dir(&storage);
-                    let rp = match RustyPipe::builder().storage_dir(&storage).build() {
+                    let rp = match RustyPipe::builder()
+                        .storage_dir(&storage)
+                        .lang(yt_lang())
+                        .build() {
                         Ok(rp) => rp,
                         Err(err) => {
-                            let _ = events.send(YtEvent::Error(format!(
-                                "Falha ao iniciar o YouTube Music: {err}"
+                            let _ = events.send(YtEvent::Error(crate::tr_fmt!(
+                                "Falha ao iniciar o YouTube Music: {err}", "Failed to start YouTube Music: {err}", "Error al iniciar YouTube Music: {err}"
                             )));
                             return;
                         }
@@ -229,11 +246,11 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 let cookies = normalize_cookies(&raw)?;
                 rp.user_auth_set_cookie_txt(&cookies)
                     .await
-                    .map_err(|e| format!("O YouTube recusou os cookies: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("O YouTube recusou os cookies: {e}", "YouTube rejected the cookies: {e}", "YouTube rechazó las cookies: {e}"))?;
                 rp.query()
                     .music_saved_tracks()
                     .await
-                    .map_err(|e| format!("Cookies aceitos, mas a biblioteca não abriu: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("Cookies aceitos, mas a biblioteca não abriu: {e}", "Cookies accepted, but the library didn't open: {e}", "Cookies aceptadas, pero la biblioteca no se abrió: {e}"))?;
                 Ok::<(), String>(())
             }
             .await;
@@ -252,11 +269,17 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
             let _ = events.send(YtEvent::AuthStatus(false));
         }
         YtCommand::Search(query) => {
-            let res = rp
-                .query()
-                .music_search_main(&query)
-                .await
-                .map_err(|e| format!("Busca no YouTube falhou: {e}"));
+            // As cinco consultas são independentes: rodam juntas, então a busca
+            // leva o tempo da mais lenta em vez da soma de todas.
+            let rq = rp.query();
+            let (main, found_artists, found_albums, found_official, found_community) = tokio::join!(
+                rq.music_search_main(&query),
+                rq.music_search_artists(&query),
+                rq.music_search_albums(&query),
+                rq.music_search_playlists(&query, false),
+                rq.music_search_playlists(&query, true),
+            );
+            let res = main.map_err(|e| crate::tr_fmt!("Busca no YouTube falhou: {e}", "YouTube search failed: {e}", "La búsqueda en YouTube falló: {e}"));
             match res {
                 Ok(result) => {
                     let corrected = result.corrected_query;
@@ -282,28 +305,24 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                     // A busca geral devolve poucos artistas/álbuns/playlists na
                     // primeira página; completa cada categoria com a busca
                     // filtrada correspondente.
-                    if let Ok(found) = rp.query().music_search_artists(&query).await {
+                    if let Ok(found) = found_artists {
                         for artist in found.items.items {
                             if !results.artists.iter().any(|a| a.id == artist.id) {
                                 results.artists.push(artist_card(&artist));
                             }
                         }
                     }
-                    if let Ok(found) = rp.query().music_search_albums(&query).await {
+                    if let Ok(found) = found_albums {
                         for album in found.items.items {
                             if !results.albums.iter().any(|a| a.id == album.id) {
                                 results.albums.push(album_card(&album));
                             }
                         }
                     }
-                    for community in [false, true] {
-                        if let Ok(found) =
-                            rp.query().music_search_playlists(&query, community).await
-                        {
-                            for playlist in found.items.items {
-                                if !results.playlists.iter().any(|p| p.id == playlist.id) {
-                                    results.playlists.push(playlist_card(&playlist));
-                                }
+                    for found in [found_official, found_community].into_iter().flatten() {
+                        for playlist in found.items.items {
+                            if !results.playlists.iter().any(|p| p.id == playlist.id) {
+                                results.playlists.push(playlist_card(&playlist));
                             }
                         }
                     }
@@ -319,7 +338,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .query()
                 .music_artist(&id, true)
                 .await
-                .map_err(|e| format!("Perfil do artista indisponível: {e}"))
+                .map_err(|e| crate::tr_fmt!("Perfil do artista indisponível: {e}", "Artist profile unavailable: {e}", "Perfil del artista no disponible: {e}"))
                 .map(|artist| artist_view(artist));
             let _ = events.send(YtEvent::Artist(result));
         }
@@ -341,7 +360,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .query()
                 .music_album(&id)
                 .await
-                .map_err(|e| format!("Álbum indisponível: {e}"))
+                .map_err(|e| crate::tr_fmt!("Álbum indisponível: {e}", "Album unavailable: {e}", "Álbum no disponible: {e}"))
                 .map(|album| album_view(album));
             let _ = events.send(YtEvent::Album(result));
         }
@@ -350,7 +369,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .query()
                 .music_playlist(&id)
                 .await
-                .map_err(|e| format!("Playlist indisponível: {e}"))
+                .map_err(|e| crate::tr_fmt!("Playlist indisponível: {e}", "Playlist unavailable: {e}", "Playlist no disponible: {e}"))
                 .map(|playlist| playlist_view(playlist));
             let _ = events.send(YtEvent::Playlist(result));
         }
@@ -359,7 +378,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .query()
                 .music_radio(&id)
                 .await
-                .map_err(|e| format!("Rádio indisponível: {e}"))
+                .map_err(|e| crate::tr_fmt!("Rádio indisponível: {e}", "Radio unavailable: {e}", "Radio no disponible: {e}"))
                 .map(|radio| map_tracks(radio.items));
             let _ = events.send(YtEvent::ArtistRadio(result));
         }
@@ -368,6 +387,27 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 let _ = events.send(YtEvent::Suggestions {
                     query,
                     terms: suggestion.terms,
+                });
+            }
+        }
+        YtCommand::SuggestResults(query) => {
+            if let Ok(result) = rp.query().music_search_main(&query).await {
+                let mut tracks = Vec::new();
+                let mut artists = Vec::new();
+                let mut albums = Vec::new();
+                for item in result.items.items {
+                    match item {
+                        MusicItem::Track(t) if tracks.len() < 4 => tracks.push(t),
+                        MusicItem::Artist(a) if artists.len() < 2 => artists.push(artist_card(&a)),
+                        MusicItem::Album(al) if albums.len() < 2 => albums.push(album_card(&al)),
+                        _ => {}
+                    }
+                }
+                let _ = events.send(YtEvent::QuickResults {
+                    query,
+                    tracks: map_tracks(tracks),
+                    artists,
+                    albums,
                 });
             }
         }
@@ -383,7 +423,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                     .query()
                     .music_history()
                     .await
-                    .map_err(|e| format!("Histórico do YouTube indisponível: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("Histórico do YouTube indisponível: {e}", "YouTube history unavailable: {e}", "Historial de YouTube no disponible: {e}"))?;
                 let mut tracks = map_tracks(
                     history
                         .items
@@ -414,7 +454,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .query()
                 .music_liked_tracks()
                 .await
-                .map_err(|e| format!("Músicas curtidas indisponíveis: {e}"))
+                .map_err(|e| crate::tr_fmt!("Músicas curtidas indisponíveis: {e}", "Liked songs unavailable: {e}", "Canciones que te gustan no disponibles: {e}"))
                 .map(|playlist| map_tracks(playlist.tracks.items));
             match result {
                 Ok(tracks) => {
@@ -453,7 +493,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .query()
                 .music_history()
                 .await
-                .map_err(|e| format!("Histórico do YouTube indisponível: {e}"))
+                .map_err(|e| crate::tr_fmt!("Histórico do YouTube indisponível: {e}", "YouTube history unavailable: {e}", "Historial de YouTube no disponible: {e}"))
                 .map(|history| {
                     map_tracks(
                         history
@@ -478,14 +518,14 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                     .query()
                     .music_details(&video_id)
                     .await
-                    .map_err(|e| format!("Letra indisponível: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("Letra indisponível: {e}", "Lyrics unavailable: {e}", "Letra no disponible: {e}"))?;
                 let lyrics_id = details
                     .lyrics_id
-                    .ok_or_else(|| "Esta faixa não tem letra no YouTube Music".to_string())?;
+                    .ok_or_else(|| tr("Esta faixa não tem letra no YouTube Music").to_string())?;
                 rp.query()
                     .music_lyrics(&lyrics_id)
                     .await
-                    .map_err(|e| format!("Letra indisponível: {e}"))
+                    .map_err(|e| crate::tr_fmt!("Letra indisponível: {e}", "Lyrics unavailable: {e}", "Letra no disponible: {e}"))
                     .map(|lyrics| lyrics.body)
             }
             .await;
@@ -534,7 +574,7 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                     .query()
                     .video_details(&video_id)
                     .await
-                    .map_err(|e| format!("Comentários indisponíveis: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("Comentários indisponíveis: {e}", "Comments unavailable: {e}", "Comentarios no disponibles: {e}"))?;
                 let mut items = details.top_comments.items;
                 if items.is_empty() {
                     if let Some(ctoken) = details.top_comments.ctoken.clone() {
@@ -609,7 +649,7 @@ fn map_comments(items: Vec<rustypipe::model::Comment>) -> Vec<CommentView> {
                 .author
                 .as_ref()
                 .map(|a| a.name.clone())
-                .unwrap_or_else(|| "Anônimo".into()),
+                .unwrap_or_else(|| tr("Anônimo").into()),
             text: c.text.to_plaintext().trim().to_string(),
             likes: c.like_count.unwrap_or(0),
             when: c.publish_date_txt.clone(),
@@ -656,9 +696,9 @@ fn artist_names(artists: &[ArtistId]) -> String {
 
 fn album_card(item: &AlbumItem) -> AlbumCard {
     let kind = match item.album_type {
-        AlbumType::Single => "Single",
+        AlbumType::Single => tr("Single"),
         AlbumType::Ep => "EP",
-        _ => "Álbum",
+        _ => tr("Álbum"),
     };
     AlbumCard {
         id: item.id.clone(),
@@ -767,6 +807,52 @@ fn playlist_view(playlist: rustypipe::model::MusicPlaylist) -> PlaylistView {
     }
 }
 
+/// Idioma dos textos que vêm do YouTube Music (segue o idioma do app ao iniciar).
+fn yt_lang() -> rustypipe::param::Language {
+    match crate::i18n::lang() {
+        crate::i18n::Lang::Pt => rustypipe::param::Language::Pt,
+        crate::i18n::Lang::En => rustypipe::param::Language::En,
+        crate::i18n::Lang::Es => rustypipe::param::Language::Es,
+    }
+}
+
+/// Durações aprendidas ao tocar (id do vídeo -> segundos). Itens de algumas
+/// listas (histórico, rádio) chegam sem duração; assim a lista mostra o tempo
+/// certo das faixas que já tocaram, em vez de um palpite.
+fn duration_cache() -> &'static std::sync::Mutex<HashMap<String, f64>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, f64>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let loaded = std::fs::read_to_string(data_dir().join("durations.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<HashMap<String, f64>>(&text).ok())
+            .unwrap_or_default();
+        std::sync::Mutex::new(loaded)
+    })
+}
+
+pub fn remember_duration(video_id: &str, secs: f64) {
+    if secs < 1.0 {
+        return;
+    }
+    let Ok(mut map) = duration_cache().lock() else {
+        return;
+    };
+    if map.get(video_id).map(|d| (d - secs).abs() < 0.5).unwrap_or(false) {
+        return;
+    }
+    map.insert(video_id.to_string(), secs);
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(text) = serde_json::to_string(&*map) {
+        let _ = std::fs::write(dir.join("durations.json"), text);
+    }
+}
+
+fn cached_duration(video_id: &str) -> Option<f64> {
+    duration_cache().lock().ok()?.get(video_id).copied()
+}
+
 fn track_from_item(item: TrackItem) -> Track {
     let cover = best_thumb(&item.cover);
     let artist = artist_names(&item.artists);
@@ -787,7 +873,12 @@ fn track_from_item(item: TrackItem) -> Track {
         title: item.name,
         artist,
         album,
-        duration: item.duration.unwrap_or(180) as f64,
+        // 0 = desconhecida: a interface mostra "–:––" e o tempo real vem do player.
+        duration: item
+            .duration
+            .map(|d| d as f64)
+            .or_else(|| cached_duration(&item.id))
+            .unwrap_or(0.0),
         format: "AAC".into(),
         sample_rate: 44_100,
         bits: 0,
@@ -826,11 +917,17 @@ async fn stream_audio(
         sources = Some(vision_sources(&client, video_id, &fresh).await?);
         store_visitor(&fresh);
     }
-    let sources = sources.ok_or_else(|| "O YouTube não liberou o áudio desta faixa".to_string())?;
+    let sources = sources.ok_or_else(|| tr("O YouTube não liberou o áudio desta faixa").to_string())?;
+    if let Some(secs) = sources.duration {
+        let _ = events.send(YtEvent::StreamDuration {
+            id: id.clone(),
+            secs,
+        });
+    }
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Não consegui criar o cache de áudio: {e}"))?;
+            .map_err(|e| crate::tr_fmt!("Não consegui criar o cache de áudio: {e}", "Couldn't create the audio cache: {e}", "No pude crear la caché de audio: {e}"))?;
         secure_dir(parent);
     }
 
@@ -844,17 +941,17 @@ async fn stream_audio(
     let audio_url = {
         let manifest = sources
             .hls
-            .ok_or_else(|| "O YouTube não retornou um manifesto de áudio".to_string())?;
+            .ok_or_else(|| tr("O YouTube não retornou um manifesto de áudio").to_string())?;
         let master = client
             .get(&manifest)
             .send()
             .await
-            .map_err(|e| format!("Manifesto de áudio indisponível: {e}"))?
+            .map_err(|e| crate::tr_fmt!("Manifesto de áudio indisponível: {e}", "Audio manifest unavailable: {e}", "Manifiesto de audio no disponible: {e}"))?
             .text()
             .await
-            .map_err(|e| format!("Manifesto de áudio ilegível: {e}"))?;
+            .map_err(|e| crate::tr_fmt!("Manifesto de áudio ilegível: {e}", "Audio manifest unreadable: {e}", "Manifiesto de audio ilegible: {e}"))?;
         best_audio_playlist(&master)
-            .ok_or_else(|| "Nenhuma faixa de áudio no manifesto do YouTube".to_string())?
+            .ok_or_else(|| tr("Nenhuma faixa de áudio no manifesto do YouTube").to_string())?
     };
 
     let part = path.with_extension("part.aac");
@@ -892,19 +989,19 @@ async fn stream_audio(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| format!("ffmpeg não encontrado: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("ffmpeg não encontrado: {e}", "ffmpeg not found: {e}", "ffmpeg no encontrado: {e}"))?;
 
     const START_BYTES: u64 = 32 * 1024;
     let mut partial_sent = false;
     loop {
         if let Some(status) = child
             .try_wait()
-            .map_err(|e| format!("Falha ao acompanhar o ffmpeg: {e}"))?
+            .map_err(|e| crate::tr_fmt!("Falha ao acompanhar o ffmpeg: {e}", "Failed to follow ffmpeg: {e}", "Error al seguir ffmpeg: {e}"))?
         {
             if !status.success() {
                 let _ = std::fs::write(&failed, "falhou");
                 let _ = std::fs::remove_file(&part);
-                return Err("ffmpeg não conseguiu preparar o áudio".into());
+                return Err(tr("ffmpeg não conseguiu preparar o áudio").into());
             }
             break;
         }
@@ -932,19 +1029,19 @@ async fn stream_audio(
     if partial_sent {
         let status = tokio::select! {
             status = child.wait() => status
-                .map_err(|e| format!("Falha ao aguardar o ffmpeg: {e}"))?,
+                .map_err(|e| crate::tr_fmt!("Falha ao aguardar o ffmpeg: {e}", "Failed while waiting for ffmpeg: {e}", "Error al esperar a ffmpeg: {e}"))?,
             changed = cancel.changed() => {
                 if changed.is_ok() {
                     cancel_stream(&mut child, &part, &failed, &id, events).await;
                     return Ok(());
                 }
-                return Err("Download do áudio cancelado".into());
+                return Err(tr("Download do áudio cancelado").into());
             }
         };
         if !status.success() {
             let _ = std::fs::write(&failed, "falhou");
             let _ = std::fs::remove_file(&part);
-            return Err("ffmpeg não conseguiu terminar o áudio".into());
+            return Err(tr("ffmpeg não conseguiu terminar o áudio").into());
         }
     }
 
@@ -952,9 +1049,9 @@ async fn stream_audio(
     if size < 16 * 1024 {
         let _ = std::fs::write(&failed, "vazio");
         let _ = std::fs::remove_file(&part);
-        return Err("O áudio baixado veio vazio ou incompleto".into());
+        return Err(tr("O áudio baixado veio vazio ou incompleto").into());
     }
-    std::fs::rename(&part, path).map_err(|e| format!("Não consegui finalizar o áudio: {e}"))?;
+    std::fs::rename(&part, path).map_err(|e| crate::tr_fmt!("Não consegui finalizar o áudio: {e}", "Couldn't finalize the audio: {e}", "No pude finalizar el audio: {e}"))?;
     let _ = events.send(YtEvent::StreamReady {
         id,
         path: path.to_path_buf(),
@@ -995,7 +1092,7 @@ async fn stream_direct(
 
     let mut file = tokio::fs::File::create(&part)
         .await
-        .map_err(|e| format!("Não consegui criar o cache de áudio: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Não consegui criar o cache de áudio: {e}", "Couldn't create the audio cache: {e}", "No pude crear la caché de audio: {e}"))?;
 
     let mut command = Command::new("ffmpeg");
     command
@@ -1031,15 +1128,15 @@ async fn stream_direct(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| format!("ffmpeg não encontrado: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("ffmpeg não encontrado: {e}", "ffmpeg not found: {e}", "ffmpeg no encontrado: {e}"))?;
     let mut input = child
         .stdin
         .take()
-        .ok_or_else(|| "ffmpeg sem entrada".to_string())?;
+        .ok_or_else(|| tr("ffmpeg sem entrada").to_string())?;
     let mut output = child
         .stdout
         .take()
-        .ok_or_else(|| "ffmpeg sem saída".to_string())?;
+        .ok_or_else(|| tr("ffmpeg sem saída").to_string())?;
 
     const START_BYTES: u64 = 8 * 1024;
     let download_cancel = cancel.clone();
@@ -1062,10 +1159,10 @@ async fn stream_direct(
                 .timeout(std::time::Duration::from_secs(30))
                 .send()
                 .await
-                .map_err(|e| format!("Falha ao baixar o áudio: {e}"))?;
+                .map_err(|e| crate::tr_fmt!("Falha ao baixar o áudio: {e}", "Failed to download the audio: {e}", "Error al descargar el audio: {e}"))?;
             let status = response.status();
             if !status.is_success() {
-                return Err(format!("O YouTube recusou o download (HTTP {status})"));
+                return Err(crate::tr_fmt!("O YouTube recusou o download (HTTP {status})", "YouTube refused the download (HTTP {status})", "YouTube rechazó la descarga (HTTP {status})"));
             }
             let mut received = 0u64;
             loop {
@@ -1075,12 +1172,12 @@ async fn stream_direct(
                 let chunk = response
                     .chunk()
                     .await
-                    .map_err(|e| format!("Download interrompido: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("Download interrompido: {e}", "Download interrupted: {e}", "Descarga interrumpida: {e}"))?;
                 let Some(chunk) = chunk else { break };
                 input
                     .write_all(&chunk)
                     .await
-                    .map_err(|e| format!("Não consegui enviar o áudio ao ffmpeg: {e}"))?;
+                    .map_err(|e| crate::tr_fmt!("Não consegui enviar o áudio ao ffmpeg: {e}", "Couldn't send the audio to ffmpeg: {e}", "No pude enviar el audio a ffmpeg: {e}"))?;
                 pos += chunk.len() as u64;
                 received += chunk.len() as u64;
             }
@@ -1100,13 +1197,13 @@ async fn stream_direct(
             let n = output
                 .read(&mut buf)
                 .await
-                .map_err(|e| format!("Falha ao ler o áudio do ffmpeg: {e}"))?;
+                .map_err(|e| crate::tr_fmt!("Falha ao ler o áudio do ffmpeg: {e}", "Failed to read audio from ffmpeg: {e}", "Error al leer el audio de ffmpeg: {e}"))?;
             if n == 0 {
                 break;
             }
             file.write_all(&buf[..n])
                 .await
-                .map_err(|e| format!("Não consegui gravar o áudio: {e}"))?;
+                .map_err(|e| crate::tr_fmt!("Não consegui gravar o áudio: {e}", "Couldn't write the audio: {e}", "No pude grabar el audio: {e}"))?;
             written += n as u64;
             if !partial_sent && written >= START_BYTES {
                 let _ = file.flush().await;
@@ -1159,13 +1256,13 @@ async fn stream_direct(
     }
     if written < 16 * 1024 {
         cleanup(&part, &failed);
-        return Err("O áudio baixado veio vazio ou incompleto".into());
+        return Err(tr("O áudio baixado veio vazio ou incompleto").into());
     }
     file.flush()
         .await
-        .map_err(|e| format!("Não consegui finalizar o áudio: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Não consegui finalizar o áudio: {e}", "Couldn't finalize the audio: {e}", "No pude finalizar el audio: {e}"))?;
     drop(file);
-    std::fs::rename(&part, path).map_err(|e| format!("Não consegui finalizar o áudio: {e}"))?;
+    std::fs::rename(&part, path).map_err(|e| crate::tr_fmt!("Não consegui finalizar o áudio: {e}", "Couldn't finalize the audio: {e}", "No pude finalizar el audio: {e}"))?;
     let _ = events.send(YtEvent::StreamReady {
         id: id.to_string(),
         path: path.to_path_buf(),
@@ -1228,11 +1325,11 @@ async fn fetch_visitor(client: &reqwest::Client, video_id: &str) -> Result<Strin
         .header("Accept-Language", "en-US,en;q=0.9")
         .send()
         .await
-        .map_err(|e| format!("Não consegui abrir o YouTube: {e}"))?
+        .map_err(|e| crate::tr_fmt!("Não consegui abrir o YouTube: {e}", "Couldn't open YouTube: {e}", "No pude abrir YouTube: {e}"))?
         .text()
         .await
-        .map_err(|e| format!("Página do YouTube ilegível: {e}"))?;
-    extract_visitor(&html).ok_or_else(|| "O YouTube não retornou um visitante válido".to_string())
+        .map_err(|e| crate::tr_fmt!("Página do YouTube ilegível: {e}", "YouTube page unreadable: {e}", "Página de YouTube ilegible: {e}"))?;
+    extract_visitor(&html).ok_or_else(|| tr("O YouTube não retornou um visitante válido").to_string())
 }
 
 fn extract_visitor(html: &str) -> Option<String> {
@@ -1253,6 +1350,8 @@ fn extract_visitor(html: &str) -> Option<String> {
 struct AudioSources {
     direct: Option<(String, Option<u64>)>,
     hls: Option<String>,
+    /// Duração real da faixa, em segundos, informada pelo player do YouTube.
+    duration: Option<f64>,
 }
 
 async fn vision_sources(
@@ -1287,23 +1386,23 @@ async fn vision_sources(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Falha ao consultar o player do YouTube: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Falha ao consultar o player do YouTube: {e}", "Failed to query the YouTube player: {e}", "Error al consultar el reproductor de YouTube: {e}"))?;
     let status = response.status();
     let text = response
         .text()
         .await
-        .map_err(|e| format!("Resposta do player ilegível: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Resposta do player ilegível: {e}", "Player response unreadable: {e}", "Respuesta del reproductor ilegible: {e}"))?;
     let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("Resposta do player inválida: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| crate::tr_fmt!("Resposta do player inválida: {e}", "Invalid player response: {e}", "Respuesta del reproductor no válida: {e}"))?;
     if !status.is_success() {
-        return Err(format!("O YouTube recusou o player (HTTP {status})"));
+        return Err(crate::tr_fmt!("O YouTube recusou o player (HTTP {status})", "YouTube refused the player (HTTP {status})", "YouTube rechazó el reproductor (HTTP {status})"));
     }
     let playability = value["playabilityStatus"]["status"].as_str().unwrap_or("");
     if playability != "OK" {
         let reason = value["playabilityStatus"]["reason"]
             .as_str()
-            .unwrap_or("faixa indisponível");
-        return Err(format!("O YouTube não liberou esta faixa: {reason}"));
+            .unwrap_or(tr("faixa indisponível"));
+        return Err(crate::tr_fmt!("O YouTube não liberou esta faixa: {reason}", "YouTube didn't release this track: {reason}", "YouTube no liberó esta pista: {reason}"));
     }
     let streaming = &value["streamingData"];
     let mut direct = None;
@@ -1336,9 +1435,23 @@ async fn vision_sources(
     }
     let hls = streaming["hlsManifestUrl"].as_str().map(|s| s.to_string());
     if direct.is_none() && hls.is_none() {
-        return Err("O YouTube não retornou uma fonte de áudio".to_string());
+        return Err(tr("O YouTube não retornou uma fonte de áudio").to_string());
     }
-    Ok(AudioSources { direct, hls })
+    let duration = value["videoDetails"]["lengthSeconds"]
+        .as_str()
+        .and_then(|v| v.parse::<f64>().ok())
+        .or_else(|| {
+            streaming["adaptiveFormats"].as_array().and_then(|formats| {
+                formats.iter().find_map(|f| {
+                    f["approxDurationMs"]
+                        .as_str()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .map(|ms| ms / 1000.0)
+                })
+            })
+        })
+        .filter(|d| *d > 1.0);
+    Ok(AudioSources { direct, hls, duration })
 }
 
 /// Picks the highest-quality audio rendition from an HLS master playlist.
@@ -1579,20 +1692,20 @@ async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .build()
-        .map_err(|e| format!("Capa indisponível: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Capa indisponível: {e}", "Cover unavailable: {e}", "Portada no disponible: {e}"))?;
     let response = client
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("Capa indisponível: {e}"))?;
+        .map_err(|e| crate::tr_fmt!("Capa indisponível: {e}", "Cover unavailable: {e}", "Portada no disponible: {e}"))?;
     if !response.status().is_success() {
-        return Err(format!("Capa indisponível (HTTP {})", response.status()));
+        return Err(crate::tr_fmt!("Capa indisponível (HTTP {})", "Cover unavailable (HTTP {})", "Portada no disponible (HTTP {})", response.status()));
     }
     response
         .bytes()
         .await
         .map(|b| b.to_vec())
-        .map_err(|e| format!("Falha ao baixar capa: {e}"))
+        .map_err(|e| crate::tr_fmt!("Falha ao baixar capa: {e}", "Failed to download cover: {e}", "Error al descargar la portada: {e}"))
 }
 
 /// Accepts either a Netscape cookies.txt or a raw `name=value; name=value`
@@ -1601,7 +1714,7 @@ async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
 fn normalize_cookies(input: &str) -> Result<String, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err("Cole os cookies ou importe do navegador.".into());
+        return Err(tr("Cole os cookies ou importe do navegador.").into());
     }
     let looks_netscape = trimmed.lines().any(|line| line.split('\t').count() >= 7);
     let mut out = String::from("# Netscape HTTP Cookie File\n");
@@ -1658,7 +1771,7 @@ fn normalize_cookies(input: &str) -> Result<String, String> {
 
     if count == 0 {
         return Err(
-            "Nenhum cookie do YouTube encontrado. Faça login em music.youtube.com no navegador."
+            tr("Nenhum cookie do YouTube encontrado. Faça login em music.youtube.com no navegador.")
                 .into(),
         );
     }
@@ -1684,13 +1797,13 @@ pub fn import_browser_cookies() -> Result<String, String> {
             Ok(cookies) if !cookies.is_empty() => {
                 found.push((name, cookies));
             }
-            Ok(_) => errors.push(format!("{name}: sem cookies do YouTube")),
+            Ok(_) => errors.push(crate::tr_fmt!("{name}: sem cookies do YouTube", "{name}: no YouTube cookies", "{name}: sin cookies de YouTube")),
             Err(err) => errors.push(format!("{name}: {err}")),
         }
     }
     let Some((_, cookies)) = found.first() else {
-        return Err(format!(
-            "Nenhuma sessão do YouTube encontrada. Abra music.youtube.com no navegador e faça login. ({})",
+        return Err(crate::tr_fmt!(
+            "Nenhuma sessão do YouTube encontrada. Abra music.youtube.com no navegador e faça login. ({})", "No YouTube session found. Open music.youtube.com in your browser and sign in. ({})", "No se encontró ninguna sesión de YouTube. Abre music.youtube.com en tu navegador e inicia sesión. ({})",
             errors.join(" · ")
         ));
     };
@@ -1708,7 +1821,7 @@ pub fn import_browser_cookies() -> Result<String, String> {
         header.push_str(&cookie.value);
     }
     if header.is_empty() {
-        Err("Os cookies do YouTube vieram vazios.".into())
+        Err(tr("Os cookies do YouTube vieram vazios.").into())
     } else {
         Ok(header)
     }

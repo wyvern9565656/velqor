@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::app::VelqorApp;
 use crate::model::{Track, TrackSource};
 use crate::ui::Theme;
@@ -68,20 +69,20 @@ impl VelqorApp {
         self.tracks.retain(|t| t.id != track.id);
         let at = (self.selected + 1).min(self.tracks.len());
         self.tracks.insert(at, track);
-        self.set_status("Toca em seguida");
+        self.set_status(tr("Toca em seguida"));
     }
 
     /// Adiciona ao fim da fila, sem duplicar.
     pub(crate) fn add_to_queue(&mut self, track: Track) {
         if self.tracks.iter().any(|t| t.id == track.id) {
-            self.set_status("Já está na fila");
+            self.set_status(tr("Já está na fila"));
             return;
         }
         if self.tracks.is_empty() {
             self.play_track_now(track);
         } else {
             self.tracks.push(track);
-            self.set_status("Adicionada à fila");
+            self.set_status(tr("Adicionada à fila"));
         }
     }
 
@@ -92,19 +93,19 @@ impl VelqorApp {
             None => track.path.display().to_string(),
         };
         ctx.copy_text(link);
-        self.set_status("Link copiado");
+        self.set_status(tr("Link copiado"));
     }
 
     /// Salva o áudio do YouTube em ~/Música/Velqor (o arquivo é o cache já
     /// baixado pelo player; se ainda não tocou, não há o que salvar).
     fn download_track(&mut self, track: &Track) {
         if track.source != TrackSource::YouTube {
-            self.set_status("Só é possível baixar faixas do YouTube");
+            self.set_status(tr("Só é possível baixar faixas do YouTube"));
             return;
         }
         let mut dir = dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music")));
         let Some(base) = dir.take() else {
-            self.set_status("Não encontrei a pasta Música");
+            self.set_status(tr("Não encontrei a pasta Música"));
             return;
         };
         let dir = base.join("Velqor");
@@ -124,7 +125,7 @@ impl VelqorApp {
         // Ainda não está no cache: baixa primeiro e copia quando terminar.
         if !track.path.exists() {
             let Some(video_id) = track.video_id.clone() else {
-                self.set_status("Esta faixa não tem áudio disponível para baixar");
+                self.set_status(tr("Esta faixa não tem áudio disponível para baixar"));
                 return;
             };
             let cache = ytmusic::audio_cache_path(&video_id);
@@ -133,12 +134,12 @@ impl VelqorApp {
                 video_id,
                 path: cache,
             });
-            self.set_status("Baixando do YouTube…");
+            self.set_status(tr("Baixando do YouTube…"));
             return;
         }
         match std::fs::copy(&track.path, &dest) {
-            Ok(_) => self.set_status(format!("Baixado em {}", dest.display())),
-            Err(err) => self.set_status(format!("Falha ao baixar: {err}")),
+            Ok(_) => self.set_status(crate::tr_fmt!("Baixado em {}", "Downloaded to {}", "Descargado en {}", dest.display())),
+            Err(err) => self.set_status(crate::tr_fmt!("Falha ao baixar: {err}", "Download failed: {err}", "Error al descargar: {err}")),
         }
     }
 
@@ -180,24 +181,24 @@ impl VelqorApp {
                             .color(theme.text_faint),
                     );
                     ui.add_space(3.0);
-                    item(ui, theme, "Tocar em seguida", Some("↳"), &mut action, MenuAction::PlayNext);
-                    item(ui, theme, "Adicionar à fila", Some("＋"), &mut action, MenuAction::AddToQueue);
+                    item(ui, theme, tr("Tocar em seguida"), Some("↳"), &mut action, MenuAction::PlayNext);
+                    item(ui, theme, tr("Adicionar à fila"), Some("＋"), &mut action, MenuAction::AddToQueue);
                     ui.add_space(2.0);
                     if let Some(id) = menu.track.artist_id.clone() {
-                        item(ui, theme, "Ir ao artista", Some("♪"), &mut action, MenuAction::GoArtist(id));
+                        item(ui, theme, tr("Ir ao artista"), Some("♪"), &mut action, MenuAction::GoArtist(id));
                     }
                     if let Some(id) = menu.track.album_id.clone() {
-                        item(ui, theme, "Ir ao álbum", Some("◎"), &mut action, MenuAction::GoAlbum(id));
+                        item(ui, theme, tr("Ir ao álbum"), Some("◎"), &mut action, MenuAction::GoAlbum(id));
                     }
                     if menu.track.video_id.is_some() {
-                        item(ui, theme, "Compartilhar link", Some("⧉"), &mut action, MenuAction::CopyLink);
-                        item(ui, theme, "Baixar faixa", Some("↓"), &mut action, MenuAction::Download);
+                        item(ui, theme, tr("Compartilhar link"), Some("⧉"), &mut action, MenuAction::CopyLink);
+                        item(ui, theme, tr("Baixar faixa"), Some("↓"), &mut action, MenuAction::Download);
                     } else {
-                        item(ui, theme, "Copiar caminho", Some("⧉"), &mut action, MenuAction::CopyLink);
+                        item(ui, theme, tr("Copiar caminho"), Some("⧉"), &mut action, MenuAction::CopyLink);
                     }
                     ui.add_space(2.0);
                     ui.label(
-                        egui::RichText::new("Adicionar à playlist")
+                        egui::RichText::new(tr("Adicionar à playlist"))
                             .size(9.0)
                             .color(theme.text_faint),
                     );
@@ -211,14 +212,14 @@ impl VelqorApp {
                             MenuAction::AddToPlaylist(pl.id),
                         );
                     }
-                    item(ui, theme, "Nova playlist…", Some("＋"), &mut action, MenuAction::NewPlaylist);
+                    item(ui, theme, tr("Nova playlist…"), Some("＋"), &mut action, MenuAction::NewPlaylist);
                     if let Some(index) = menu.queue_index {
                         ui.add_space(2.0);
                         ui.separator();
                         item(
                             ui,
                             theme,
-                            "Remover da fila",
+                            tr("Remover da fila"),
                             Some("✕"),
                             &mut action,
                             MenuAction::RemoveFromQueue(index),
@@ -230,7 +231,7 @@ impl VelqorApp {
                         item(
                             ui,
                             theme,
-                            "Remover da playlist",
+                            tr("Remover da playlist"),
                             Some("✕"),
                             &mut action,
                             MenuAction::RemoveFromPlaylist(id),

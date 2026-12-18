@@ -2,6 +2,7 @@
 //! esquerda, letra grande à direita. Tem dois estilos: "Letra" (linha atual
 //! em destaque) e "Karaokê" (a linha atual é preenchida conforme é cantada).
 
+use crate::i18n::tr;
 use super::*;
 use crate::lyrics::ParsedLyrics;
 
@@ -160,7 +161,7 @@ impl VelqorApp {
             false,
             theme,
         )
-        .on_hover_text("Fechar (Esc)")
+        .on_hover_text(tr("Fechar (Esc)"))
         .clicked()
         {
             close = true;
@@ -170,7 +171,7 @@ impl VelqorApp {
         let chip_w = 84.0;
         let chip_h = 26.0;
         let chips_x = screen.right() - pad - 36.0 - 16.0 - chip_w * 2.0;
-        for (i, (label, karaoke)) in [("Letra", false), ("Karaokê", true)].into_iter().enumerate() {
+        for (i, (label, karaoke)) in [(tr("Letra"), false), (tr("Karaokê"), true)].into_iter().enumerate() {
             let r = Rect::from_min_size(
                 Pos2::new(chips_x + i as f32 * chip_w, screen.top() + pad - chip_h * 0.5),
                 Vec2::new(chip_w, chip_h),
@@ -216,7 +217,7 @@ impl VelqorApp {
                 let resp = ui
                     .interact(r, ui.scope_id().with(("immersive-offset", label)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(if d < 0.0 { "Letra mais cedo (0,25 s)" } else { "Letra mais tarde (0,25 s)" });
+                    .on_hover_text(if d < 0.0 { tr("Letra mais cedo (0,25 s)") } else { tr("Letra mais tarde (0,25 s)") });
                 p.rect_filled(
                     r,
                     CornerRadius::same(8),
@@ -227,7 +228,7 @@ impl VelqorApp {
                     delta = d;
                 }
             }
-            let lbl = format!("Sincronia {:+.2} s", self.lyric_offset);
+            let lbl = crate::tr_fmt!("Sincronia {:+.2} s", "Sync {:+.2} s", "Sincronía {:+.2} s", self.lyric_offset);
             text_center(
                 p,
                 Pos2::new(chips_x + 14.0 + 47.0, y0 + 10.0),
@@ -252,10 +253,10 @@ impl VelqorApp {
                 text_right(
                     p,
                     Pos2::new(screen.right() - pad - 36.0, y0 + 30.0),
-                    format!(
-                        "Esta letra é de uma versão {:.0} s {} que a faixa; ajuste a sincronia se estiver fora de tempo",
+                    crate::tr_fmt!(
+                        "Esta letra é de uma versão {:.0} s {} que a faixa; ajuste a sincronia se estiver fora de tempo", "This lyric is from a version {:.0} s {} than the track; adjust the sync if it's off", "Esta letra es de una versión {:.0} s {} que la pista; ajusta la sincronía si va desfasada",
                         diff.abs(),
-                        if diff > 0.0 { "mais longa" } else { "mais curta" }
+                        if diff > 0.0 { tr("mais longa") } else { tr("mais curta") }
                     ),
                     9.5,
                     Weight::Regular,
@@ -386,7 +387,7 @@ impl VelqorApp {
                 open_artist_track = Some(t.clone());
             }
         } else {
-            text(p, Pos2::new(lx, y), "Nada tocando", 20.0, Weight::Bold, theme.text);
+            text(p, Pos2::new(lx, y), tr("Nada tocando"), 20.0, Weight::Bold, theme.text);
         }
         y += 34.0;
 
@@ -417,7 +418,11 @@ impl VelqorApp {
         text_right(
             p,
             Pos2::new(lx + lw, y + 10.0),
-            fmt_time(duration),
+            if self.duration_known() {
+                fmt_time(duration)
+            } else {
+                "–:––".to_string()
+            },
             9.5,
             Weight::Regular,
             theme.text_dim,
@@ -488,7 +493,7 @@ impl VelqorApp {
         let (body, message): (Option<String>, String) = match &self.lyrics {
             LoadState::Ready(b) => (Some(b.clone()), String::new()),
             LoadState::Failed(m) => (None, m.clone()),
-            _ => (None, "Buscando letra…".to_string()),
+            _ => (None, tr("Buscando letra…").to_string()),
         };
         let karaoke = self.karaoke;
         let pos_now = self.playback.position - self.lyric_offset;
@@ -527,7 +532,7 @@ impl VelqorApp {
                         text(
                             p,
                             hint.left_top(),
-                            "Letra sem sincronização: o karaokê precisa de letra com tempo.",
+                            tr("Letra sem sincronização: o karaokê precisa de letra com tempo."),
                             10.5,
                             Weight::Medium,
                             theme.text_faint,

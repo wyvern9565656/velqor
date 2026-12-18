@@ -245,6 +245,10 @@ pub struct AudioPlayer {
     streaming: bool,
     stream_final: Option<PathBuf>,
     eq: Arc<Mutex<EqParams>>,
+    /// Há uma faixa carregada no sink (falso logo após `unload`).
+    loaded: bool,
+    /// Duração informada pelo decoder da faixa carregada, quando ele sabe.
+    decoded_duration: Option<f64>,
 }
 
 impl AudioPlayer {
@@ -260,10 +264,40 @@ impl AudioPlayer {
             streaming: false,
             stream_final: None,
             eq: Arc::new(Mutex::new(EqParams::new())),
+            loaded: false,
+            decoded_duration: None,
         })
     }
 
+    /// Silencia e esvazia o player. Usado ao trocar para uma faixa cujo áudio
+    /// ainda não existe (YouTube baixando): sem isso a faixa anterior seguia
+    /// tocando até a nova ficar pronta.
+    pub fn unload(&mut self) {
+        if !self.loaded {
+            return;
+        }
+        self.sink.stop();
+        if let Ok(sink) = Sink::try_new(&self.handle) {
+            sink.pause();
+            self.sink = sink;
+        }
+        if let Ok(mut analyzer) = self.analyzer.lock() {
+            analyzer.clear();
+        }
+        self.streaming = false;
+        self.stream_final = None;
+        self.loaded = false;
+        self.decoded_duration = None;
+    }
+
+    /// Duração que o decoder da faixa carregada conhece (arquivos completos).
+    pub fn decoded_duration(&self) -> Option<f64> {
+        self.decoded_duration
+    }
+
     pub fn load(&mut self, path: &Path) -> bool {
+        self.loaded = false;
+        self.decoded_duration = None;
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
             self.sink = sink;
@@ -281,6 +315,9 @@ impl AudioPlayer {
             Ok(s) => s,
             Err(_) => return false,
         };
+        self.decoded_duration = rodio::Source::total_duration(&source)
+            .map(|d| d.as_secs_f64())
+            .filter(|d| *d > 1.0);
         let source = source.convert_samples::<f32>();
         let source = EqSource::new(source, Arc::clone(&self.eq));
         self.sink
@@ -288,12 +325,15 @@ impl AudioPlayer {
         self.sink.pause();
         self.streaming = false;
         self.stream_final = None;
+        self.loaded = true;
         true
     }
 
     /// Starts playback from a file that is still being written by ffmpeg. The
     /// final path (or the failure marker) makes the reader stop at the real end.
     pub fn load_stream(&mut self, part: &Path, final_path: &Path) -> bool {
+        self.loaded = false;
+        self.decoded_duration = None;
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
             self.sink = sink;
@@ -324,6 +364,7 @@ impl AudioPlayer {
         self.sink.pause();
         self.streaming = true;
         self.stream_final = Some(final_path.to_path_buf());
+        self.loaded = true;
         true
     }
 
@@ -342,7 +383,7 @@ impl AudioPlayer {
     /// `true` quando tudo que estava na fila do sink já tocou, ou seja, o
     /// áudio acabou de verdade (independe da duração dos metadados).
     pub fn finished(&self) -> bool {
-        self.sink.empty()
+        self.loaded && self.sink.empty()
     }
 
     pub fn seek(&self, secs: f64) -> bool {

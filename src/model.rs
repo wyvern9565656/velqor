@@ -292,6 +292,10 @@ pub struct AppSettings {
     /// capa que está tocando. Desligado, usam só a cor de destaque dos Ajustes.
     #[serde(default = "default_true")]
     pub dynamic_colors: bool,
+    /// Idioma da interface ("pt", "en", "es"). Quem já usava o app antes dos idiomas
+    /// continua em português; instalações novas seguem o idioma do sistema.
+    #[serde(default = "default_language_pt")]
+    pub language: String,
     /// Cache de áudio (desligado por padrão): guarda faixas para ouvir offline.
     #[serde(default)]
     pub cache_enabled: bool,
@@ -312,6 +316,10 @@ pub struct AppSettings {
 
 fn default_cache_limit() -> u64 {
     2048
+}
+
+fn default_language_pt() -> String {
+    "pt".to_string()
 }
 
 fn default_true() -> bool {
@@ -352,6 +360,7 @@ impl Default for AppSettings {
             followed_artists: Vec::new(),
             liked_migrated: false,
             dynamic_colors: true,
+            language: crate::i18n::Lang::detect().code().to_string(),
             cache_enabled: false,
             cache_limit_mb: default_cache_limit(),
             cache_evict_old: true,

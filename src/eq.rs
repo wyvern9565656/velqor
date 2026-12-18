@@ -3,6 +3,7 @@
 //! A UI só mexe em `AppSettings`; o áudio aplica a curva de verdade em
 //! `crate::dsp::EqSource`.
 
+use crate::i18n::tr;
 use crate::dsp::{BAND_COUNT, BAND_LABELS};
 use crate::model::AppSettings;
 use crate::ui::{self, Icon, Theme, Weight};
@@ -31,7 +32,7 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(body.left(), body.top()),
-        "Equalizador de 10 bandas",
+        tr("Equalizador de 10 bandas"),
         10.5,
         Weight::Medium,
         theme.text_dim,
@@ -64,7 +65,7 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(switch.left() - 96.0, body.top() + 0.0),
-        if on { "Ativado" } else { "Desativado" },
+        if on { tr("Ativado") } else { tr("Desativado") },
         10.0,
         Weight::Medium,
         if on { theme.accent } else { theme.text_faint },
@@ -183,14 +184,14 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(body.left(), py),
-        "Presets",
+        tr("Presets"),
         10.0,
         Weight::Medium,
         theme.text_dim,
     );
     let mut bx = body.left() + 58.0;
     for (name, curve) in PRESETS {
-        let label = name.to_string();
+        let label = tr(name).to_string();
         let w = p
             .layout_no_wrap(label.clone(), ui::font(9.0, Weight::Regular), theme.text)
             .size()
@@ -252,7 +253,7 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(normal.left() + 42.0, normal.top() + 9.0),
-        "Normalizar volume",
+        tr("Normalizar volume"),
         10.5,
         Weight::Medium,
         theme.text,
@@ -260,7 +261,7 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(normal.left() + 42.0, normal.top() + 25.0),
-        "Deixa faixas mais baixas no mesmo nível das mais altas",
+        tr("Deixa faixas mais baixas no mesmo nível das mais altas"),
         9.0,
         Weight::Regular,
         theme.text_faint,
@@ -323,7 +324,7 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(close_row.left() + 42.0, close_row.top() + 9.0),
-        "Fechar minimizando",
+        tr("Fechar minimizando"),
         10.5,
         Weight::Medium,
         theme.text,
@@ -331,7 +332,7 @@ pub(crate) fn draw_tab(
     ui::text(
         p,
         Pos2::new(close_row.left() + 42.0, close_row.top() + 25.0),
-        "Ao fechar, a janela minimiza e a música continua",
+        tr("Ao fechar, a janela minimiza e a música continua"),
         9.0,
         Weight::Regular,
         theme.text_faint,

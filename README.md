@@ -130,6 +130,12 @@ Teclas de atalho configuráveis: tocar/pausar, faixa anterior/próxima, busca, a
 - Cores da interface que acompanham a capa da faixa.
 - Animação de abertura.
 
+### Idiomas
+
+- Interface em português, inglês e espanhol.
+- Troca em **Ajustes › Idioma**, valendo na hora; na primeira execução o app segue o idioma do sistema.
+- Textos que vêm do YouTube Music mudam de idioma ao reiniciar o Velqor.
+
 ### Integração com o sistema
 
 - **MPRIS:** controle por teclas de mídia, `playerctl`, Waybar e outros widgets.
@@ -182,14 +188,6 @@ cargo build --release
 
 A compilação gera `velqor` e `velqor-login` em `target/release/`.
 
-### Atalho no menu de aplicativos
-
-O arquivo `velqor.desktop` tem caminhos fixos. Ajuste `Exec`, `Path` e `Icon` para a sua pasta e copie:
-
-```sh
-cp velqor.desktop ~/.local/share/applications/
-```
-
 ## Como usar
 
 1. Abra **Ajustes** (`F3`) e adicione suas pastas de música em **Biblioteca**, ou arraste uma pasta para a janela.
@@ -236,7 +234,21 @@ arquivo ou stream → decodificador → equalizador (dsp) → analisador de espe
 | Módulo | Responsabilidade |
 |---|---|
 | `main.rs` | Ponto de entrada, janela e opções de linha de comando |
-| `app.rs` | Estado central, telas, barra de reprodução, ajustes e eventos |
+| `app.rs` | Estado central (`VelqorApp`), `new`, tema e laço do `eframe` |
+| `app/player.rs` | Tocar/pausar, próxima/anterior, seek, volume e carregamento de áudio |
+| `app/library_ctl.rs` | Biblioteca local, histórico, curtidas e abrir/fechar ajustes |
+| `app/yt_events.rs` | Eventos do YouTube Music e login do Google |
+| `app/navigation.rs` | Troca de páginas e abertura de artista, álbum e playlist |
+| `app/covers.rs` | Capas e imagens (pedido, decodificação, texturas) |
+| `app/integrations.rs` | MPRIS e Discord Rich Presence |
+| `app/tick.rs` | Laço por frame |
+| `app/visuals.rs` | Splash, cores dos painéis e papel de parede |
+| `app/header.rs` | Cabeçalho, barra de busca e sugestões |
+| `app/panels.rs` | Barra lateral, introdução da página, "tocando agora" e rodapé |
+| `app/home.rs` · `search_page.rs` · `browse.rs` · `table.rs` | Páginas: início, busca, artista/álbum/playlist e tabela de faixas |
+| `app/dock.rs` · `transport.rs` | Fila/letras e barra de reprodução |
+| `app/connect.rs` | Tela de conexão com o YouTube Music |
+| `app/settings_window.rs` · `appearance.rs` · `language_tab.rs` | Janela de ajustes e abas Aparência e Idioma |
 | `app/types.rs` | Páginas, abas e tipos da interface |
 | `app/widgets.rs` | Lista de faixas e formatação de tempo e números |
 | `app/helpers.rs` | Saudação, faixas recentes e letras locais |
@@ -244,9 +256,11 @@ arquivo ou stream → decodificador → equalizador (dsp) → analisador de espe
 | `app/wallpaper.rs` | Carregamento e animação do papel de parede |
 | `app/mpris_impl.rs` | Liga os comandos MPRIS às ações do player |
 | `ui.rs` | Tema, cores, fontes e componentes de desenho |
-| `paint.rs` | Capas, cartões e títulos de seção |
+| `paint.rs` | Capas, cartões, títulos de seção e esqueleto de carregamento da busca |
 | `context.rs` | Menu de clique direito e download de faixas |
 | `splash.rs` | Animação de abertura |
+| `i18n.rs` | Traduções da interface (pt/en/es) e detecção do idioma do sistema |
+| `i18n_table.rs` | Tabela de frases traduzidas usada por `tr()` |
 
 ### Reprodução e áudio
 
@@ -276,7 +290,7 @@ arquivo ou stream → decodificador → equalizador (dsp) → analisador de espe
 
 | Módulo | Responsabilidade |
 |---|---|
-| `ytmusic.rs` | Busca, navegação, conta e streaming (via `rustypipe`) |
+| `ytmusic.rs` | Busca (consultas em paralelo e sugestões rápidas), navegação, conta e streaming (via `rustypipe`) |
 | `ytwrite.rs` | Curtir, salvar e seguir na conta |
 | `bin/velqor-login.rs` | Janela de login (WebView) que captura a sessão |
 | `discord.rs` | Rich Presence via IPC local |
