@@ -23,52 +23,35 @@ impl VelqorApp {
 
         // Seletor S/V (o retângulo) + barra de matiz.
         let sv = Rect::from_min_size(Pos2::new(x, body.top() + 22.0), Vec2::new(176.0, 82.0));
-        let hue_bar = Rect::from_min_size(Pos2::new(x, sv.bottom() + 7.0), Vec2::new(176.0, 9.0));
+        let hue_bar = Rect::from_min_size(Pos2::new(x, sv.bottom() + 8.0), Vec2::new(176.0, 10.0));
         let (mut h, mut s_v, mut v_v) = ui::rgb_to_hsv(ui::rgb(self.draft.accent));
-        let pure = ui::rgb(ui::hsv_to_rgb(h, 1.0, 1.0));
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(sv.left_top(), Color32::WHITE);
-        mesh.colored_vertex(sv.right_top(), pure);
-        mesh.colored_vertex(sv.right_bottom(), Color32::BLACK);
-        mesh.colored_vertex(sv.left_bottom(), Color32::BLACK);
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        p.add(egui::Shape::mesh(mesh));
+        let pure_c = ui::rgb(ui::hsv_to_rgb(h, 1.0, 1.0));
+        // Gradiente recortado nos cantos arredondados (a malha não respeita
+        // o CornerRadius sozinha, por isso é montada coluna a coluna).
+        rounded_gradient(p, sv, 6.0, |tx, ty| {
+            let v = 1.0 - ty;
+            let ch = |white: u8, pure: u8| {
+                (v * ((1.0 - tx) * white as f32 + tx * pure as f32))
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
+            Color32::from_rgb(ch(255, pure_c.r()), ch(255, pure_c.g()), ch(255, pure_c.b()))
+        });
         p.rect_stroke(sv, CornerRadius::same(6), Stroke::new(1.0, theme.border), StrokeKind::Inside);
-        p.circle_filled(
-            Pos2::new(sv.left() + s_v * sv.width(), sv.top() + (1.0 - v_v) * sv.height()),
-            7.0,
-            ui::rgb(self.draft.accent),
+        let sv_knob = Pos2::new(sv.left() + s_v * sv.width(), sv.top() + (1.0 - v_v) * sv.height());
+        p.circle_filled(sv_knob, 7.0, ui::rgb(self.draft.accent));
+        p.circle_stroke(sv_knob, 10.0, Stroke::new(1.5, Color32::WHITE));
+        // barra de matiz: pílula de verdade, com as duas pontas redondas
+        rounded_gradient(p, hue_bar, 5.0, |tx, _| {
+            ui::rgb(ui::hsv_to_rgb(tx.min(0.9999), 1.0, 1.0))
+        });
+        p.rect_stroke(hue_bar, CornerRadius::same(5), Stroke::new(1.0, alpha(theme.border, 180)), StrokeKind::Inside);
+        let hue_knob = Pos2::new(
+            (hue_bar.left() + h * hue_bar.width()).clamp(hue_bar.left() + 5.0, hue_bar.right() - 5.0),
+            hue_bar.center().y,
         );
-        p.circle_stroke(
-            Pos2::new(sv.left() + s_v * sv.width(), sv.top() + (1.0 - v_v) * sv.height()),
-            10.0,
-            Stroke::new(1.5, Color32::WHITE),
-        );
-        // barra de matiz
-        let stops = 24;
-        for i in 0..stops {
-            let t0 = i as f32 / stops as f32;
-            let t1 = (i + 1) as f32 / stops as f32;
-            let c0 = ui::rgb(ui::hsv_to_rgb(t0, 1.0, 1.0));
-            let c1 = ui::rgb(ui::hsv_to_rgb(t1, 1.0, 1.0));
-            let a = Rect::from_min_max(
-                Pos2::new(hue_bar.left() + t0 * hue_bar.width(), hue_bar.top()),
-                Pos2::new(hue_bar.left() + t1 * hue_bar.width(), hue_bar.bottom()),
-            );
-            ui::gradient(p, a, c0, c1);
-        }
-        p.rect_stroke(hue_bar, CornerRadius::same(4), Stroke::new(1.0, theme.border), StrokeKind::Inside);
-        p.circle_filled(
-            Pos2::new(hue_bar.left() + h * hue_bar.width(), hue_bar.center().y),
-            6.0,
-            Color32::WHITE,
-        );
-        p.circle_stroke(
-            Pos2::new(hue_bar.left() + h * hue_bar.width(), hue_bar.center().y),
-            6.0,
-            Stroke::new(1.0, Color32::BLACK),
-        );
+        p.circle_filled(hue_knob, 7.0, pure_c);
+        p.circle_stroke(hue_knob, 7.0, Stroke::new(2.0, Color32::WHITE));
         let sv_hit = ui.interact(sv, ui.scope_id().with("sv-picker"), Sense::click_and_drag());
         if sv_hit.clicked() || sv_hit.dragged() {
             if let Some(pos) = sv_hit.interact_pointer_pos() {
@@ -343,7 +326,7 @@ impl VelqorApp {
         }
 
         // preview
-        let py = by + 56.0;
+        let py = by + 50.0;
         text(
             p,
             Pos2::new(x, py),
@@ -352,176 +335,25 @@ impl VelqorApp {
             Weight::Medium,
             theme.text_dim,
         );
-        let preview = Rect::from_min_size(Pos2::new(x, py + 20.0), Vec2::new(w, 200.0));
-        let mock_bg = ui::rgb(self.draft.background);
-        let accent = ui::rgb(self.draft.accent);
-        p.rect(
-            preview,
-            CornerRadius::same(8),
-            mock_bg,
-            Stroke::new(1.0, theme.border_soft),
-            StrokeKind::Inside,
-        );
-
-        // Miniatura da aplicação: mesma hierarquia da tela inicial.
-        let nav_w = (preview.width() * 0.19).clamp(82.0, 104.0);
-        let queue_w = (preview.width() * 0.22).clamp(92.0, 126.0);
-        let header_h = 26.0;
-        let player_h = 38.0;
-        let nav = Rect::from_min_max(
-            preview.min,
-            Pos2::new(preview.left() + nav_w, preview.bottom()),
-        );
-        p.rect_filled(
-            Rect::from_min_max(
-                nav.min,
-                Pos2::new(nav.right(), nav.bottom()),
-            ),
-            CornerRadius { nw: 8, ne: 0, sw: 8, se: 0 },
-            mix(mock_bg, [255, 255, 255], 0.025),
-        );
-        p.vline(nav.right(), nav.y_range(), Stroke::new(1.0, alpha(theme.border_soft, 110)));
-        p.circle_filled(Pos2::new(nav.left() + 13.0, nav.top() + 14.0), 8.0, alpha(accent, 55));
-        icon(p, Pos2::new(nav.left() + 13.0, nav.top() + 14.0), 7.0, Icon::Music, accent, 1.4);
-        text(p, Pos2::new(nav.left() + 25.0, nav.top() + 8.0), "Velqor", 8.5, Weight::Bold, theme.text);
-        text(p, Pos2::new(nav.left() + 25.0, nav.top() + 18.0), "SD PLAYER", 4.8, Weight::Bold, theme.text_faint);
-        text(p, Pos2::new(nav.left() + 8.0, nav.top() + 31.0), tr("MENU"), 5.0, Weight::SemiBold, theme.text_faint);
-        for (i, (label, selected)) in [
-            ("Início", true),
-            ("Curtidas", false),
-            ("Playlists", false),
-            ("Histórico", false),
-            ("Biblioteca", false),
-        ].iter().enumerate() {
-            let y = nav.top() + 45.0 + i as f32 * 18.0;
-            if *selected {
-                p.rect_filled(
-                    Rect::from_min_size(Pos2::new(nav.left() + 6.0, y - 5.0), Vec2::new(nav.width() - 12.0, 16.0)),
-                    CornerRadius::same(4),
-                    alpha(accent, 46),
-                );
-                p.vline(nav.left() + 6.0, (y - 5.0)..=(y + 11.0), Stroke::new(2.0, accent));
-            }
-            icon(p, Pos2::new(nav.left() + 13.0, y + 3.0), 7.0, if i == 0 { Icon::Home } else { Icon::Music }, if *selected { accent } else { theme.text_faint }, 1.4);
-            text(p, Pos2::new(nav.left() + 24.0, y - 3.0), label, 7.2, if *selected { Weight::Medium } else { Weight::Regular }, if *selected { accent } else { theme.text_faint });
-        }
-
-        let content = Rect::from_min_max(
-            Pos2::new(nav.right(), preview.top()),
-            Pos2::new(preview.right(), preview.bottom() - player_h),
-        );
-        p.rect_filled(content, CornerRadius::same(0), mock_bg);
-
-        let queue = Rect::from_min_max(
-            Pos2::new(content.right() - queue_w, content.top()),
-            content.max,
-        );
-        p.vline(queue.left(), queue.y_range(), Stroke::new(1.0, alpha(theme.border_soft, 90)));
-        p.rect_filled(Rect::from_min_size(Pos2::new(queue.left(), queue.top()), Vec2::new(queue.width(), header_h)), CornerRadius::same(0), alpha(theme.panel_hi, 45));
-
-        let main = Rect::from_min_max(
-            content.min,
-            Pos2::new(queue.left(), content.bottom()),
-        );
-        p.rect_filled(
-            Rect::from_min_size(main.min, Vec2::new(main.width(), header_h)),
-            CornerRadius::same(0),
-            alpha(theme.panel_hi, 35),
-        );
-        p.rect_filled(
-            Rect::from_min_size(Pos2::new(main.left() + 8.0, main.top() + 5.0), Vec2::new((main.width() * 0.58).min(190.0).max(70.0), 16.0)),
-            CornerRadius::same(5),
-            alpha(theme.text_faint, 18),
-        );
-        text(p, Pos2::new(main.left() + 14.0, main.top() + 9.0), tr("Buscar músicas, artistas, álbuns, playlists"), 6.2, Weight::Regular, theme.text_faint);
-        p.circle_filled(Pos2::new(main.right() - 12.0, main.top() + 13.0), 7.0, alpha(theme.text_faint, 28));
-        icon(p, Pos2::new(main.right() - 12.0, main.top() + 13.0), 6.0, Icon::Gear, theme.text_faint, 1.4);
-
-        text(p, Pos2::new(main.left() + 12.0, main.top() + header_h + 8.0), tr("Boa tarde"), 13.0, Weight::Bold, theme.text);
-        text(p, Pos2::new(main.left() + 12.0, main.top() + header_h + 24.0), tr("Sua coleção local e o YouTube Music"), 6.5, Weight::Regular, theme.text_faint);
-
-        let quick_y = main.top() + header_h + 37.0;
-        let quick_gap = 6.0;
-        let quick_w = (main.width() - 30.0 - quick_gap * 2.0) / 3.0;
-        let quick_h = 24.0;
-        for i in 0..3 {
-            let x = main.left() + 12.0 + i as f32 * (quick_w + quick_gap);
-            p.rect(
-                Rect::from_min_size(Pos2::new(x, quick_y), Vec2::new(quick_w, quick_h)),
-                CornerRadius::same(5),
-                alpha(theme.panel_hi, 170),
-                Stroke::new(1.0, alpha(theme.border_soft, 70)),
-                StrokeKind::Inside,
-            );
-            p.rect_filled(Rect::from_min_size(Pos2::new(x, quick_y), Vec2::new(24.0, quick_h)), CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 }, if i == 0 { accent } else { alpha(accent, 95) });
-            p.rect_filled(Rect::from_min_size(Pos2::new(x + 31.0, quick_y + 7.0), Vec2::new((quick_w - 38.0).max(12.0), 3.0)), CornerRadius::same(2), alpha(theme.text, 170));
-            p.rect_filled(Rect::from_min_size(Pos2::new(x + 31.0, quick_y + 14.0), Vec2::new((quick_w * 0.45).max(8.0), 2.0)), CornerRadius::same(1), alpha(theme.text_faint, 130));
-        }
-
-        text(p, Pos2::new(main.left() + 12.0, quick_y + quick_h + 10.0), tr("TOCADAS RECENTEMENTE"), 6.2, Weight::SemiBold, theme.text_dim);
-        let recent_y = quick_y + quick_h + 20.0;
-        let recent_gap = 7.0;
-        let recent_w = ((main.width() - 24.0 - recent_gap * 5.0) / 6.0).max(30.0);
-        let recent_count = ((main.width() - 24.0 + recent_gap) / (recent_w + recent_gap)).floor() as usize;
-        let recent_count = recent_count.min(6);
-        for i in 0..recent_count {
-            let x = main.left() + 12.0 + i as f32 * (recent_w + recent_gap);
-            p.rect_filled(
-                Rect::from_min_size(Pos2::new(x, recent_y), Vec2::new(recent_w, 34.0)),
-                CornerRadius::same(5),
-                mix(mock_bg, [255, 255, 255], if i == 0 { 0.09 } else { 0.055 }),
-            );
-            p.rect_filled(
-                Rect::from_min_size(Pos2::new(x + 3.0, recent_y + 3.0), Vec2::splat(28.0)),
-                CornerRadius::same(4),
-                if i == 0 { accent } else { alpha(accent, 75 + (i as u8 * 12).min(80)) },
-            );
-            p.rect_filled(Rect::from_min_size(Pos2::new(x, recent_y + 38.0), Vec2::new(recent_w * 0.78, 2.0)), CornerRadius::same(1), alpha(theme.text, 150));
-            p.rect_filled(Rect::from_min_size(Pos2::new(x, recent_y + 43.0), Vec2::new(recent_w * 0.52, 2.0)), CornerRadius::same(1), alpha(theme.text_faint, 120));
-        }
-
-        text(p, Pos2::new(queue.left() + 8.0, queue.top() + 8.0), "Fila", 7.5, Weight::SemiBold, theme.text);
-        for i in 0..5 {
-            let y = queue.top() + header_h + 7.0 + i as f32 * 18.0;
-            p.rect_filled(Rect::from_min_size(Pos2::new(queue.left() + 8.0, y), Vec2::splat(12.0)), CornerRadius::same(3), if i == 0 { accent } else { alpha(accent, 70) });
-            p.rect_filled(Rect::from_min_size(Pos2::new(queue.left() + 25.0, y + 2.0), Vec2::new((queue.width() - 32.0).max(10.0), 2.0)), CornerRadius::same(1), alpha(theme.text, 145));
-            p.rect_filled(Rect::from_min_size(Pos2::new(queue.left() + 25.0, y + 7.0), Vec2::new((queue.width() * 0.50).max(8.0), 2.0)), CornerRadius::same(1), alpha(theme.text_faint, 110));
-        }
-
-        let player = Rect::from_min_max(
-            Pos2::new(nav.right(), preview.bottom() - player_h),
-            Pos2::new(preview.right(), preview.bottom()),
-        );
-        p.rect_filled(
-            player,
-            CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 },
-            mix(mock_bg, [255, 255, 255], 0.045),
-        );
-        p.hline(player.left()..=player.right(), player.top(), Stroke::new(1.0, alpha(theme.border_soft, 130)));
-        p.rect_filled(
-            Rect::from_min_size(Pos2::new(player.left() + 12.0, player.top() + 7.0), Vec2::splat(24.0)),
-            CornerRadius::same(5),
-            alpha(accent, 55),
-        );
-        icon(p, Pos2::new(player.left() + 24.0, player.top() + 19.0), 12.0, Icon::Music, accent, 1.4);
+        let k = w / MOCK_W;
+        let preview = Rect::from_min_size(Pos2::new(x, py + 20.0), Vec2::new(w, MOCK_H * k));
         let (ptitle, partist) = self
             .current()
             .map(|t| (t.title.clone(), t.artist.clone()))
             .unwrap_or_else(|| (tr("Nada tocando").into(), "Velqor".into()));
-        text(p, Pos2::new(player.left() + 43.0, player.top() + 8.0), fit(p, &ptitle, (player.width() * 0.22).max(60.0), 8.5, Weight::Medium), 8.5, Weight::Medium, theme.text);
-        text(p, Pos2::new(player.left() + 43.0, player.top() + 22.0), fit(p, &partist, (player.width() * 0.22).max(60.0), 7.0, Weight::Regular), 7.0, Weight::Regular, theme.text_faint);
-        let progress = Rect::from_min_size(
-            Pos2::new(player.left() + player.width() * 0.36, player.center().y),
-            Vec2::new(player.width() * 0.31, 3.0),
+        let mock_theme = Theme::new(self.draft.accent, self.draft.background);
+        draw_mini_player(
+            p,
+            preview,
+            &mock_theme,
+            self.draft.background,
+            (ptitle.as_str(), partist.as_str()),
+            self.playback.playing,
+            self.volume,
         );
-        p.rect_filled(progress, CornerRadius::same(2), alpha(theme.text_faint, 55));
-        p.rect_filled(Rect::from_min_size(progress.min, Vec2::new(progress.width() * 0.62, progress.height())), CornerRadius::same(2), accent);
-        p.circle_filled(Pos2::new(progress.left() + progress.width() * 0.62, progress.center().y), 4.0, accent);
-        p.circle_filled(Pos2::new(player.right() - 24.0, player.center().y), 13.0, accent);
-        icon(p, Pos2::new(player.right() - 24.0, player.center().y), 10.0, if self.playback.playing { Icon::Pause } else { Icon::Play }, theme.on_accent, 1.8);
 
         // wallpaper
-        let wy = py + 236.0;
+        let wy = preview.bottom() + 16.0;
         text(
             p,
             Pos2::new(x, wy),
@@ -588,4 +420,281 @@ impl VelqorApp {
 
         reset
     }
+}
+
+/// Tamanho de referência da janela do player (o mock é desenhado nessa escala).
+const MOCK_W: f32 = 1328.0;
+const MOCK_H: f32 = 671.0;
+
+/// Altura total do conteúdo da aba para uma largura `w` (o mock mantém a proporção do player).
+pub(super) fn appearance_height(w: f32) -> f32 {
+    310.0 + MOCK_H * (w / MOCK_W)
+}
+
+/// Retângulo arredondado preenchido com gradiente. `color_at(tx, ty)` recebe a
+/// posição normalizada (0..1) dentro do retângulo.
+fn rounded_gradient(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    color_at: impl Fn(f32, f32) -> Color32,
+) {
+    if rect.width() <= 2.0 || rect.height() <= 2.0 {
+        return;
+    }
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let steps = 10;
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let mut xs: Vec<f32> = Vec::new();
+    for k in 0..steps {
+        let th = quarter * k as f32 / steps as f32;
+        xs.push(rect.left() + r * (1.0 - th.cos()));
+    }
+    let mid = ((rect.width() - 2.0 * r) / 1.5).ceil().max(1.0) as usize;
+    for k in 0..=mid {
+        xs.push(rect.left() + r + (rect.width() - 2.0 * r) * k as f32 / mid as f32);
+    }
+    for k in (0..steps).rev() {
+        let th = quarter * k as f32 / steps as f32;
+        xs.push(rect.right() - r * (1.0 - th.cos()));
+    }
+    let mut mesh = egui::Mesh::default();
+    for (i, x) in xs.iter().enumerate() {
+        let d = (x - rect.left()).min(rect.right() - x).max(0.0);
+        let inset = if d < r {
+            r - (r * r - (r - d) * (r - d)).max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        let (top, bot) = (rect.top() + inset, rect.bottom() - inset);
+        let tx = (x - rect.left()) / rect.width();
+        let t0 = (top - rect.top()) / rect.height();
+        let t1 = (bot - rect.top()) / rect.height();
+        mesh.colored_vertex(Pos2::new(*x, top), color_at(tx, t0));
+        mesh.colored_vertex(Pos2::new(*x, bot), color_at(tx, t1));
+        if i > 0 {
+            let b = (i * 2) as u32;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b, b + 1);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Miniatura do player: mesma estrutura da janela real (cabeçalho, barra
+/// lateral, painel principal com fila, e a barra de reprodução com espectro).
+fn draw_mini_player(
+    painter: &egui::Painter,
+    area: Rect,
+    theme: &Theme,
+    bg: [u8; 3],
+    now: (&str, &str),
+    playing: bool,
+    volume: f32,
+) {
+    let k = area.width() / MOCK_W;
+    let accent = theme.accent;
+    let pt = |x: f32, y: f32| Pos2::new(area.left() + x * k, area.top() + y * k);
+    let rc = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pt(x, y), Vec2::new(w * k, h * k));
+    let fs = |s: f32| (s * k).max(4.4);
+    let cr = |r: f32| CornerRadius::same(((r * k).round() as u8).max(1));
+    let mock_bg = ui::rgb(bg);
+    let panel = mix(mock_bg, [255, 255, 255], 0.040);
+    let panel_hi = mix(mock_bg, [255, 255, 255], 0.085);
+    let line = alpha(theme.border_soft, 160);
+    let stroke = Stroke::new(1.0, line);
+    let p = &painter.with_clip_rect(area.intersect(painter.clip_rect()));
+
+    p.rect(area, cr(18.0), mock_bg, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
+
+    // ---- cabeçalho ----
+    let logo = pt(35.0, 36.0);
+    p.circle_stroke(logo, 15.0 * k, Stroke::new(1.5, accent));
+    text_center(p, logo, "V", fs(19.0), Weight::Bold, accent);
+    text(p, pt(58.0, 19.0), "Velqor", fs(19.0), Weight::Bold, theme.text);
+    text(p, pt(59.0, 44.0), tr("SEU PLAYER"), fs(8.5), Weight::SemiBold, theme.text_faint);
+    p.rect(rc(165.0, 15.0, 530.0, 38.0), cr(12.0), alpha(panel_hi, 230), stroke, StrokeKind::Inside);
+    icon(p, pt(188.0, 34.0), 17.0 * k, Icon::Search, theme.text_dim, 1.3);
+    text(
+        p,
+        pt(212.0, 26.0),
+        tr("Buscar músicas, artistas, álbuns, playlists"),
+        fs(13.5),
+        Weight::Regular,
+        theme.text_faint,
+    );
+    p.rect(rc(703.0, 22.0, 46.0, 24.0), cr(8.0), panel_hi, stroke, StrokeKind::Inside);
+    text_center(p, pt(726.0, 34.0), "Ctrl F", fs(9.5), Weight::SemiBold, theme.text_dim);
+    p.rect(rc(1270.0, 20.0, 34.0, 34.0), cr(10.0), alpha(panel_hi, 230), stroke, StrokeKind::Inside);
+    icon(p, pt(1287.0, 37.0), 15.0 * k, Icon::Gear, theme.text, 1.3);
+
+    // ---- barra lateral ----
+    p.rect(rc(16.0, 75.0, 204.0, 430.0), cr(14.0), panel, stroke, StrokeKind::Inside);
+    let items = [
+        (Icon::Home, "Início"),
+        (Icon::Heart, "Curtidas"),
+        (Icon::Playlist, "Playlists"),
+        (Icon::History, "Histórico"),
+        (Icon::Library, "Biblioteca"),
+        (Icon::Offline, "Offline"),
+        (Icon::Pie, "Estatísticas"),
+    ];
+    for (i, (ic, label)) in items.iter().enumerate() {
+        let y = 88.0 + i as f32 * 34.0;
+        if i == 0 {
+            p.rect(rc(26.0, y, 184.0, 32.0), cr(9.0), alpha(accent, 34), Stroke::new(1.0, alpha(accent, 70)), StrokeKind::Inside);
+            p.rect_filled(rc(26.0, y + 6.0, 3.0, 20.0), cr(2.0), accent);
+        }
+        let col = if i == 0 { theme.text } else { theme.text_dim };
+        icon(p, pt(48.0, y + 16.0), 15.0 * k, *ic, if i == 0 { accent } else { col }, 1.3);
+        text(p, pt(68.0, y + 8.0), tr(label), fs(13.0), if i == 0 { Weight::Medium } else { Weight::Regular }, col);
+    }
+    text(p, pt(26.0, 347.0), tr("FONTES"), fs(9.0), Weight::SemiBold, theme.text_faint);
+    p.circle_filled(pt(36.0, 388.0), 3.0 * k.max(0.9), accent);
+    text(p, pt(52.0, 380.0), tr("Local"), fs(12.0), Weight::Medium, theme.text);
+    p.circle_filled(pt(36.0, 419.0), 3.0 * k.max(0.9), accent);
+    text(p, pt(52.0, 411.0), "YouTube Music", fs(12.0), Weight::Medium, theme.text);
+    {
+        let t = tr("Conectada");
+        text_right(p, pt(206.0, 413.0), t, fs(9.5), Weight::SemiBold, accent);
+    }
+    p.rect(rc(26.0, 443.0, 184.0, 32.0), cr(9.0), alpha(panel_hi, 200), stroke, StrokeKind::Inside);
+    text(p, pt(40.0, 451.0), "+", fs(15.0), Weight::Regular, theme.text_dim);
+    text(p, pt(62.0, 452.0), tr("Adicionar pasta"), fs(11.5), Weight::Regular, theme.text_dim);
+
+    // ---- painel principal ----
+    p.rect(rc(228.0, 75.0, 1078.0, 430.0), cr(14.0), panel, stroke, StrokeKind::Inside);
+    p.rect_filled(rc(240.0, 88.0, 3.0, 30.0), cr(2.0), accent);
+    text(p, pt(254.0, 84.0), greeting(), fs(27.0), Weight::Bold, theme.text);
+    text(p, pt(255.0, 118.0), tr("Sua coleção local e o YouTube Music"), fs(12.0), Weight::Regular, theme.text_faint);
+    text_right(p, pt(1290.0, 82.0), tr("BIBLIOTECA LOCAL"), fs(8.5), Weight::SemiBold, theme.text_faint);
+
+    // cartões rápidos (3 x 2)
+    let quick_titles: [Option<&str>; 6] = [
+        None,
+        Some(tr("Seu mix do YouTube")),
+        None,
+        Some(tr("Biblioteca no aleatório")),
+        Some(tr("Redescobrir curtidas")),
+        None,
+    ];
+    for (i, title) in quick_titles.iter().enumerate() {
+        let (col, row) = (i % 3, i / 3);
+        let x = 239.0 + col as f32 * 255.0;
+        let y = 158.0 + row as f32 * 72.0;
+        p.rect(rc(x, y, 244.0, 58.0), cr(10.0), alpha(panel_hi, 200), Stroke::new(1.0, alpha(line, 110)), StrokeKind::Inside);
+        let cover = rc(x + 7.0, y + 6.0, 46.0, 46.0);
+        match (row, col) {
+            (1, 0) | (1, 1) => {
+                p.rect_filled(cover, cr(7.0), mix(mock_bg, [255, 255, 255], 0.12));
+                icon(p, cover.center(), 18.0 * k, if col == 0 { Icon::Shuffle } else { Icon::Heart }, theme.text, 1.3);
+            }
+            _ => {
+                p.rect_filled(cover, cr(7.0), alpha(accent, 255 - (i as u8) * 26));
+            }
+        }
+        match title {
+            Some(t) => {
+                text(p, pt(x + 64.0, y + 12.0), *t, fs(12.5), Weight::SemiBold, theme.text);
+                p.rect_filled(rc(x + 64.0, y + 34.0, 84.0, 7.0), cr(3.0), alpha(theme.text_faint, 120));
+            }
+            None => {
+                p.rect_filled(rc(x + 64.0, y + 14.0, 150.0, 8.0), cr(3.0), alpha(theme.text, 170));
+                p.rect_filled(rc(x + 64.0, y + 32.0, 84.0, 7.0), cr(3.0), alpha(theme.text_faint, 120));
+            }
+        }
+    }
+
+    // tocadas recentemente (corta no limite do painel, como o player real)
+    text(p, pt(239.0, 306.0), tr("TOCADAS RECENTEMENTE"), fs(10.0), Weight::SemiBold, theme.text_dim);
+    text_right(p, pt(990.0, 306.0), tr("Ver tudo"), fs(10.0), Weight::SemiBold, accent);
+    let recent_clip = rc(232.0, 320.0, 762.0, 182.0);
+    let pr = &p.with_clip_rect(recent_clip.intersect(p.clip_rect()));
+    for i in 0..6 {
+        let x = 239.0 + i as f32 * 130.0;
+        let cover = rc(x, 326.0, 118.0, 118.0);
+        pr.rect_filled(cover, cr(10.0), alpha(accent, 255 - (i as u8) * 30));
+        pr.rect_filled(rc(x + 8.0, 334.0, 34.0, 19.0), cr(5.0), Color32::from_rgb(226, 52, 52));
+        text_center(pr, pt(x + 25.0, 343.5), "YT", fs(9.0), Weight::Bold, Color32::WHITE);
+        pr.rect_filled(rc(x, 455.0, 100.0, 8.0), cr(3.0), alpha(theme.text, 165));
+        pr.rect_filled(rc(x, 471.0, 66.0, 7.0), cr(3.0), alpha(theme.text_faint, 120));
+    }
+
+    // fila
+    p.rect(rc(1006.0, 152.0, 292.0, 348.0), cr(12.0), alpha(mix(mock_bg, [255, 255, 255], 0.05), 235), stroke, StrokeKind::Inside);
+    text(p, pt(1021.0, 165.0), tr("Fila"), fs(12.0), Weight::SemiBold, theme.text);
+    p.rect_filled(rc(1021.0, 185.0, 24.0, 2.0), cr(1.0), accent);
+    text(p, pt(1062.0, 165.0), tr("Letra"), fs(12.0), Weight::Regular, theme.text_faint);
+    text(p, pt(1112.0, 165.0), tr("Comentários"), fs(12.0), Weight::Regular, theme.text_faint);
+    p.rect_filled(rc(1021.0, 201.0, 130.0, 6.0), cr(3.0), alpha(theme.text_faint, 90));
+    let times = ["3:41", "3:51", "1:35", "2:39", "1:33"];
+    for (i, t) in times.iter().enumerate() {
+        let y = 220.0 + i as f32 * 47.0;
+        p.rect_filled(rc(1018.0, y, 40.0, 40.0), cr(6.0), alpha(accent, 255 - (i as u8) * 36));
+        p.rect_filled(rc(1068.0, y + 8.0, 128.0, 8.0), cr(3.0), alpha(theme.text, 165));
+        p.rect_filled(rc(1068.0, y + 24.0, 78.0, 7.0), cr(3.0), alpha(theme.text_faint, 120));
+        text_right(p, pt(1284.0, y + 12.0), *t, fs(10.0), Weight::Regular, theme.text_faint);
+    }
+
+    // ---- barra de reprodução ----
+    let dock = rc(16.0, 521.0, 1290.0, 110.0);
+    p.rect(dock, cr(16.0), mix(mock_bg, [255, 255, 255], 0.055), stroke, StrokeKind::Inside);
+    let bars = 78;
+    let step = 1262.0 / bars as f32;
+    for i in 0..bars {
+        let t = i as f32;
+        let hgt = 16.0 + 72.0 * ((t * 0.55).sin() * (t * 0.19 + 1.0).cos()).abs();
+        let x = 28.0 + t * step;
+        let a = if x < 640.0 { 100 } else { 56 };
+        p.rect_filled(rc(x, 624.0 - hgt, step * 0.58, hgt), cr(2.0), alpha(accent, a));
+    }
+    let card = rc(30.0, 526.0, 416.0, 100.0);
+    p.rect(card, cr(14.0), alpha(mix(mock_bg, [255, 255, 255], 0.04), 240), Stroke::new(1.0, alpha(accent, 60)), StrokeKind::Inside);
+    let art = rc(38.0, 534.0, 84.0, 84.0);
+    p.rect_filled(art, cr(10.0), alpha(accent, 110));
+    icon(p, art.center(), 30.0 * k, Icon::Music, accent, 1.4);
+    let max_w = (446.0 - 136.0 - 14.0) * k;
+    text(p, pt(136.0, 540.0), tr("TOCANDO AGORA"), fs(9.0), Weight::SemiBold, accent);
+    text(p, pt(136.0, 555.0), fit(p, now.0, max_w, fs(18.0), Weight::Bold), fs(18.0), Weight::Bold, theme.text);
+    text(p, pt(136.0, 583.0), fit(p, now.1, max_w, fs(12.5), Weight::Regular), fs(12.5), Weight::Regular, theme.text_dim);
+    text(p, pt(136.0, 603.0), "AAC · YouTube Music", fs(9.5), Weight::Regular, theme.text_faint);
+
+    let (cx, cy) = (798.0, 558.0);
+    for (dx, ic) in [(-108.0, Icon::Shuffle), (-55.0, Icon::Prev), (55.0, Icon::Next), (108.0, Icon::Repeat)] {
+        icon(p, pt(cx + dx, cy), 15.0 * k, ic, theme.text, 1.3);
+    }
+    p.circle_filled(pt(cx, cy), 23.0 * k, accent);
+    icon(
+        p,
+        pt(cx + if playing { 0.0 } else { 1.5 }, cy),
+        15.0 * k,
+        if playing { Icon::Pause } else { Icon::Play },
+        theme.on_accent,
+        1.8,
+    );
+    let prog = rc(588.0, 598.0, 420.0, 4.0);
+    p.rect_filled(prog, cr(2.0), alpha(theme.text_faint, 60));
+    p.rect_filled(Rect::from_min_size(prog.min, Vec2::new(prog.width() * 0.62, prog.height())), cr(2.0), accent);
+    p.circle_filled(Pos2::new(prog.left() + prog.width() * 0.62, prog.center().y), 5.0 * k.max(0.8), accent);
+    text(p, pt(588.0, 605.0), "3:58", fs(10.0), Weight::Regular, theme.text);
+    text_right(p, pt(1008.0, 605.0), "-1:06", fs(10.0), Weight::Regular, theme.text_faint);
+
+    p.rect(rc(1161.0, 526.0, 124.0, 22.0), cr(11.0), alpha(accent, 26), Stroke::new(1.0, alpha(accent, 96)), StrokeKind::Inside);
+    text_center(p, pt(1223.0, 537.0), tr("Modo letra"), fs(10.5), Weight::SemiBold, accent);
+    icon(p, pt(1169.0, 562.0), 15.0 * k, Icon::Volume, theme.text, 1.3);
+    let vol = rc(1185.0, 560.0, 70.0, 4.0);
+    let vv = volume.clamp(0.0, 1.0);
+    p.rect_filled(vol, cr(2.0), alpha(theme.text, 60));
+    p.rect_filled(Rect::from_min_size(vol.min, Vec2::new(vol.width() * vv, vol.height())), cr(2.0), accent);
+    p.circle_filled(Pos2::new(vol.left() + vol.width() * vv, vol.center().y), 4.5 * k.max(0.8), theme.text);
+    text_right(p, pt(1290.0, 555.0), format!("{:.0}", vv * 100.0), fs(10.0), Weight::Regular, theme.text_dim);
+
+    text(
+        p,
+        pt(24.0, 645.0),
+        tr("Espaço tocar/pausar · F3 ajustes · Ctrl F buscar"),
+        fs(9.5),
+        Weight::Regular,
+        theme.text_faint,
+    );
 }
