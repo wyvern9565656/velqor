@@ -30,7 +30,8 @@ impl VelqorApp {
             .backdrop_color(theme.overlay)
             .show(ui.ctx(), |ui| {
                 let width = 788.0;
-                let height = 700.0;
+                // Altura segue a janela do app (antes era fixa em 700 e estourava).
+                let height = (ui.ctx().content_rect().height() - 60.0).clamp(500.0, 620.0);
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
                 let p = ui.painter().clone();
                 let p = &p;
@@ -171,7 +172,23 @@ impl VelqorApp {
 
                 match self.tab {
                     Tab::Appearance => {
-                        if self.draw_appearance(ui, body, &shell_theme) {
+                        // Conteúdo mais alto que a janela: rola dentro do corpo.
+                        let mut appearance_reset = false;
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("appearance-scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let cw = body.width() - 14.0;
+                                    let (content_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(cw, super::appearance::appearance_height(cw)),
+                                        Sense::hover(),
+                                    );
+                                    appearance_reset =
+                                        self.draw_appearance(ui, content_rect, &shell_theme);
+                                });
+                        });
+                        if appearance_reset {
                             reset = true;
                         }
                     }
