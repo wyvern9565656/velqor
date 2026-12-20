@@ -4,26 +4,29 @@ use crate::i18n::tr;
 use super::*;
 
 impl VelqorApp {
-
+    /// Aba Aparência, em cartões: Cores → Pré-visualização → Efeitos → Papel de parede.
     pub(super) fn draw_appearance(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) -> bool {
-        let reset = false;
+        const PAD: f32 = 16.0;
         let p = ui.painter().clone();
         let p = &p;
         let x = body.left();
         let w = body.width();
+        let accent = ui::rgb(self.draft.accent);
 
-        text(
+        // ================= Cores =================
+        let y0 = body.top();
+        let cores_h = 188.0;
+        section_card(
             p,
-            Pos2::new(x, body.top()),
-            tr("Cor de destaque"),
-            10.5,
-            Weight::Medium,
-            theme.text_dim,
+            Rect::from_min_size(Pos2::new(x, y0), Vec2::new(w, cores_h)),
+            tr("Cores"),
+            theme,
         );
+        let ct = y0 + 40.0;
 
-        // Seletor S/V (o retângulo) + barra de matiz.
-        let sv = Rect::from_min_size(Pos2::new(x, body.top() + 22.0), Vec2::new(176.0, 82.0));
-        let hue_bar = Rect::from_min_size(Pos2::new(x, sv.bottom() + 8.0), Vec2::new(176.0, 10.0));
+        // Seletor S/V + barra de matiz (coluna da esquerda).
+        let sv = Rect::from_min_size(Pos2::new(x + PAD, ct), Vec2::new(176.0, 108.0));
+        let hue_bar = Rect::from_min_size(Pos2::new(x + PAD, sv.bottom() + 10.0), Vec2::new(176.0, 10.0));
         let (mut h, mut s_v, mut v_v) = ui::rgb_to_hsv(ui::rgb(self.draft.accent));
         let pure_c = ui::rgb(ui::hsv_to_rgb(h, 1.0, 1.0));
         // Gradiente recortado nos cantos arredondados (a malha não respeita
@@ -74,20 +77,26 @@ impl VelqorApp {
             }
         }
 
-        let sw_x = x + 214.0;
-        let sw_y = body.top() + 30.0;
+
+        // Coluna da direita: três linhas com o mesmo ritmo (rótulo, amostras, hex).
+        let rx = x + PAD + 176.0 + 26.0;
+        let rw = x + w - PAD - rx;
+        let hex_w = 96.0;
+        let hex_x = rx + rw - hex_w;
+
+        // Destaque
+        let r0 = ct;
+        text(p, Pos2::new(rx, r0), tr("Cor de destaque"), 10.0, Weight::Medium, theme.text_dim);
         for (i, (_, color)) in ACCENT_PRESETS.iter().enumerate() {
-            let c = Pos2::new(sw_x + i as f32 * 35.0 + 12.0, sw_y);
-            let selected = self.draft.accent == *color;
-            if selected {
+            let c = Pos2::new(rx + 11.0 + i as f32 * 30.0, r0 + 30.0);
+            if self.draft.accent == *color {
                 p.circle_stroke(c, 14.0, Stroke::new(1.5, theme.text));
             }
-            p.circle_filled(c, 11.5, ui::rgb(*color));
-            let id = ui.scope_id().with(("accent-swatch", i));
+            p.circle_filled(c, 10.5, ui::rgb(*color));
             let resp = ui
                 .interact(
                     Rect::from_center_size(c, Vec2::splat(26.0)),
-                    id,
+                    ui.scope_id().with(("accent-swatch", i)),
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -96,247 +105,84 @@ impl VelqorApp {
                 self.accent_hex = hex(*color);
             }
         }
-
-        let hex_rect = Rect::from_min_size(
-            Pos2::new(sw_x, sw_y + 28.0),
-            Vec2::new(w - (sw_x - x) - 44.0, 30.0),
-        );
-        p.rect(
-            hex_rect,
-            CornerRadius::same(7),
-            theme.panel_hi,
-            Stroke::new(1.0, theme.border_soft),
-            StrokeKind::Inside,
-        );
-        let hex_edit = egui::TextEdit::singleline(&mut self.accent_hex)
-            .font(font(11.0, Weight::Regular))
-            .text_color(theme.text)
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(10, 7))
-            // Preenche a caixa para o texto ficar centralizado nela.
-            .min_size(Vec2::new(0.0, hex_rect.height()))
-            .align(egui::Align2::LEFT_CENTER)
-            .desired_width(hex_rect.width() - 10.0);
-        let hex_resp = ui.put(hex_rect, hex_edit);
-        if hex_resp.changed() {
+        let accent_hex_rect = Rect::from_min_size(Pos2::new(hex_x, r0 + 17.0), Vec2::new(hex_w, 26.0));
+        if hex_field(ui, p, accent_hex_rect, &mut self.accent_hex, theme) {
             if let Some(c) = parse_hex(&self.accent_hex) {
                 self.draft.accent = c;
             }
         }
-        // Modo vidro e opacidade (o mesmo controle usado pelo player).
-        let accent = ui::rgb(self.draft.accent);
-        let glass_on = self.draft.glass;
-        let gy = hex_rect.bottom() + 14.0;
-        let switch = Rect::from_min_size(Pos2::new(sw_x, gy + 4.0), Vec2::new(38.0, 20.0));
-        p.rect_filled(
-            switch,
-            CornerRadius::same(10),
-            if glass_on { accent } else { theme.panel_hi },
-        );
-        let knob_x = if glass_on {
-            switch.right() - 10.0
-        } else {
-            switch.left() + 10.0
-        };
-        p.circle_filled(
-            Pos2::new(knob_x, switch.center().y),
-            7.0,
-            if glass_on {
-                Color32::WHITE
-            } else {
-                theme.text_faint
-            },
-        );
-        text(
-            p,
-            Pos2::new(switch.right() + 10.0, switch.center().y - 7.5),
-            tr("Modo vidro"),
-            10.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        let toggle_hit = ui
-            .interact(
-                Rect::from_min_size(Pos2::new(sw_x, gy), Vec2::new(160.0, 28.0)),
-                ui.scope_id().with("glass-toggle"),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if toggle_hit.clicked() {
-            self.draft.glass = !glass_on;
-        }
 
-        // Cores dinâmicas: painéis, cards e player seguem a capa que toca.
-        // Fica na mesma linha do Modo vidro, à direita.
-        let dyn_on = self.draft.dynamic_colors;
-        let dyn_switch =
-            Rect::from_min_size(Pos2::new(sw_x + 178.0, gy + 4.0), Vec2::new(38.0, 20.0));
-        p.rect_filled(
-            dyn_switch,
-            CornerRadius::same(10),
-            if dyn_on { accent } else { theme.panel_hi },
-        );
-        p.circle_filled(
-            Pos2::new(
-                if dyn_on { dyn_switch.right() - 10.0 } else { dyn_switch.left() + 10.0 },
-                dyn_switch.center().y,
-            ),
-            7.0,
-            if dyn_on { Color32::WHITE } else { theme.text_faint },
-        );
-        text(
-            p,
-            Pos2::new(dyn_switch.right() + 10.0, dyn_switch.center().y - 7.5),
-            tr("Cores da capa"),
-            10.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        let dyn_hit = ui
-            .interact(
-                Rect::from_min_size(Pos2::new(sw_x + 172.0, gy), Vec2::new(140.0, 28.0)),
-                ui.scope_id().with("dynamic-colors-toggle"),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(
-                tr("Ligado: painéis, cards e o player mudam de cor conforme a capa da música.\nDesligado: usam só a cor de destaque."),
-            );
-        if dyn_hit.clicked() {
-            self.draft.dynamic_colors = !dyn_on;
-        }
-
-        let oy = gy + 38.0;
-        let opacity = self.draft.glass_opacity.clamp(0.0, 1.0);
-        let track_w = (w - (sw_x - x)).clamp(120.0, 240.0);
-        text(
-            p,
-            Pos2::new(sw_x, oy),
-            tr("Opacidade"),
-            10.5,
-            Weight::Medium,
-            if glass_on {
-                theme.text_dim
-            } else {
-                theme.text_faint
-            },
-        );
-        text_right(
-            p,
-            Pos2::new(sw_x + track_w, oy),
-            format!("{:.0}%", opacity * 100.0),
-            10.5,
-            Weight::Medium,
-            if glass_on { accent } else { theme.text_faint },
-        );
-        let bar = Rect::from_min_size(Pos2::new(sw_x, oy + 22.0), Vec2::new(track_w, 4.0));
-        p.rect_filled(bar, CornerRadius::same(2), theme.panel_hi);
-        p.rect_filled(
-            Rect::from_min_size(bar.min, Vec2::new(bar.width() * opacity, 4.0)),
-            CornerRadius::same(2),
-            if glass_on { accent } else { theme.text_faint },
-        );
-        p.circle_filled(
-            Pos2::new(bar.left() + bar.width() * opacity, bar.center().y),
-            6.0,
-            theme.text,
-        );
-        let opacity_hit = ui.interact(
-            bar.expand2(Vec2::new(8.0, 12.0)),
-            ui.scope_id().with("glass-opacity"),
-            Sense::click_and_drag(),
-        );
-        if opacity_hit.clicked() || opacity_hit.dragged() {
-            if let Some(pos) = opacity_hit.interact_pointer_pos() {
-                let v = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
-                self.draft.glass_opacity = v;
-            }
-        }
-
-        // background colour
-        let by = body.top() + 156.0;
-        text(
-            p,
-            Pos2::new(x, by),
-            tr("Cor de fundo"),
-            10.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
+        // Fundo
+        let r1 = ct + 46.0;
+        text(p, Pos2::new(rx, r1), tr("Cor de fundo"), 10.0, Weight::Medium, theme.text_dim);
         for (i, (_, color)) in BACKGROUND_PRESETS.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                Pos2::new(x + i as f32 * 40.0, by + 20.0),
-                Vec2::new(32.0, 28.0),
-            );
+            let rect = Rect::from_min_size(Pos2::new(rx + i as f32 * 34.0, r1 + 18.0), Vec2::new(26.0, 24.0));
+            let selected = self.draft.background == *color;
             p.rect(
                 rect,
                 CornerRadius::same(6),
                 ui::rgb(*color),
-                Stroke::new(
-                    if self.draft.background == *color {
-                        1.5
-                    } else {
-                        1.0
-                    },
-                    if self.draft.background == *color {
-                        accent
-                    } else {
-                        theme.border
-                    },
-                ),
+                Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { accent } else { theme.border }),
                 StrokeKind::Inside,
             );
-            let id = ui.scope_id().with(("bg-swatch", i));
             let resp = ui
-                .interact(rect, id, Sense::click())
+                .interact(rect, ui.scope_id().with(("bg-swatch", i)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 self.draft.background = *color;
                 self.bg_hex = hex(*color);
             }
         }
-        let bg_hex_rect =
-            Rect::from_min_size(Pos2::new(x + w - 142.0, by + 20.0), Vec2::new(142.0, 28.0));
-        p.rect(
-            bg_hex_rect,
-            CornerRadius::same(6),
-            theme.panel_hi,
-            Stroke::new(1.0, theme.border_soft),
-            StrokeKind::Inside,
-        );
-        let bg_edit = egui::TextEdit::singleline(&mut self.bg_hex)
-            .font(font(10.5, Weight::Regular))
-            .text_color(theme.text_dim)
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(9, 6))
-            .min_size(Vec2::new(0.0, bg_hex_rect.height()))
-            .align(egui::Align2::LEFT_CENTER)
-            .desired_width(112.0);
-        let bg_resp = ui.put(
-            Rect::from_min_max(
-                bg_hex_rect.min,
-                Pos2::new(bg_hex_rect.right() - 8.0, bg_hex_rect.bottom()),
-            ),
-            bg_edit,
-        );
-        if bg_resp.changed() {
+        let bg_hex_rect = Rect::from_min_size(Pos2::new(hex_x, r1 + 17.0), Vec2::new(hex_w, 26.0));
+        if hex_field(ui, p, bg_hex_rect, &mut self.bg_hex, theme) {
             if let Some(c) = parse_hex(&self.bg_hex) {
                 self.draft.background = c;
             }
         }
 
-        // preview
-        let py = by + 50.0;
-        text(
-            p,
-            Pos2::new(x, py),
-            tr("Pré-visualização"),
-            10.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
+        // Ícone do app: segue o destaque ou cor própria.
+        let r2 = ct + 92.0;
+        text(p, Pos2::new(rx, r2), tr("Cor do ícone"), 10.0, Weight::Medium, theme.text_dim);
+        let mut logo_opts: Vec<Option<[u8; 3]>> = vec![None, Some([255, 255, 255]), Some([150, 158, 172])];
+        logo_opts.extend(ACCENT_PRESETS.iter().map(|(_, c)| Some(*c)));
+        for (i, opt) in logo_opts.iter().enumerate() {
+            let c = Pos2::new(rx + 11.0 + i as f32 * 30.0, r2 + 30.0);
+            if self.draft.logo_color == *opt {
+                p.circle_stroke(c, 14.0, Stroke::new(1.5, theme.text));
+            }
+            match opt {
+                Some(col) => {
+                    p.circle_filled(c, 10.0, ui::rgb(*col));
+                }
+                None => {
+                    // "Segue o destaque": disco com miolo vazado.
+                    p.circle_filled(c, 10.0, accent);
+                    p.circle_filled(c, 5.5, mix(theme.bg, [255, 255, 255], 0.05));
+                    p.circle_filled(c, 2.5, accent);
+                }
+            }
+            let resp = ui
+                .interact(
+                    Rect::from_center_size(c, Vec2::splat(26.0)),
+                    ui.scope_id().with(("logo-swatch", i)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(if opt.is_none() {
+                    tr("Segue a cor de destaque")
+                } else {
+                    tr("Cor fixa para o ícone")
+                });
+            if resp.clicked() {
+                self.draft.logo_color = *opt;
+            }
+        }
+
+        // ================= Pré-visualização =================
+        let y1 = y0 + cores_h + 16.0;
+        text(p, Pos2::new(x, y1), tr("Pré-visualização"), 11.5, Weight::SemiBold, theme.text);
         let k = w / MOCK_W;
-        let preview = Rect::from_min_size(Pos2::new(x, py + 20.0), Vec2::new(w, MOCK_H * k));
+        let preview = Rect::from_min_size(Pos2::new(x, y1 + 22.0), Vec2::new(w, MOCK_H * k));
         let (ptitle, partist) = self
             .current()
             .map(|t| (t.title.clone(), t.artist.clone()))
@@ -347,27 +193,86 @@ impl VelqorApp {
             preview,
             &mock_theme,
             self.draft.background,
+            self.draft.logo_color.map(ui::rgb).unwrap_or(accent),
             (ptitle.as_str(), partist.as_str()),
             self.playback.playing,
             self.volume,
         );
 
-        // wallpaper
-        let wy = preview.bottom() + 16.0;
-        text(
+        // ================= Efeitos =================
+        let y2 = preview.bottom() + 16.0;
+        section_card(
             p,
-            Pos2::new(x, wy),
-            tr("Papel de parede"),
+            Rect::from_min_size(Pos2::new(x, y2), Vec2::new(w, EFFECTS_H)),
+            tr("Efeitos"),
+            theme,
+        );
+        let gy = y2 + 40.0;
+        if toggle_switch(ui, p, Pos2::new(x + PAD, gy), self.draft.glass, tr("Modo vidro"), "glass-toggle", accent, theme, None) {
+            self.draft.glass = !self.draft.glass;
+        }
+        if toggle_switch(
+            ui,
+            p,
+            Pos2::new(x + w * 0.5, gy),
+            self.draft.dynamic_colors,
+            tr("Cores da capa"),
+            "dynamic-colors-toggle",
+            accent,
+            theme,
+            Some(tr("Ligado: painéis, cards e o player mudam de cor conforme a capa da música.\nDesligado: usam só a cor de destaque.")),
+        ) {
+            self.draft.dynamic_colors = !self.draft.dynamic_colors;
+        }
+        let glass_on = self.draft.glass;
+        let oy = gy + 38.0;
+        let opacity = self.draft.glass_opacity.clamp(0.0, 1.0);
+        let tw = w - 2.0 * PAD;
+        let label_col = if glass_on { theme.text_dim } else { theme.text_faint };
+        text(p, Pos2::new(x + PAD, oy), tr("Opacidade"), 10.5, Weight::Medium, label_col);
+        text_right(
+            p,
+            Pos2::new(x + PAD + tw, oy),
+            format!("{:.0}%", opacity * 100.0),
             10.5,
             Weight::Medium,
-            theme.text_dim,
+            if glass_on { accent } else { theme.text_faint },
         );
-        let input_w = (w - 180.0).max(120.0);
-        let input_rect = Rect::from_min_size(Pos2::new(x, wy + 20.0), Vec2::new(input_w, 28.0));
+        let bar = Rect::from_min_size(Pos2::new(x + PAD, oy + 26.0), Vec2::new(tw, 4.0));
+        p.rect_filled(bar, CornerRadius::same(2), theme.panel_hi);
+        p.rect_filled(
+            Rect::from_min_size(bar.min, Vec2::new(bar.width() * opacity, 4.0)),
+            CornerRadius::same(2),
+            if glass_on { accent } else { theme.text_faint },
+        );
+        p.circle_filled(Pos2::new(bar.left() + bar.width() * opacity, bar.center().y), 6.0, theme.text);
+        let opacity_hit = ui.interact(
+            bar.expand2(Vec2::new(8.0, 12.0)),
+            ui.scope_id().with("glass-opacity"),
+            Sense::click_and_drag(),
+        );
+        if opacity_hit.clicked() || opacity_hit.dragged() {
+            if let Some(pos) = opacity_hit.interact_pointer_pos() {
+                self.draft.glass_opacity = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+            }
+        }
+
+        // ================= Papel de parede =================
+        let y3 = y2 + EFFECTS_H + 14.0;
+        section_card(
+            p,
+            Rect::from_min_size(Pos2::new(x, y3), Vec2::new(w, WALLPAPER_H)),
+            tr("Papel de parede"),
+            theme,
+        );
+        let wy = y3 + 40.0;
+        let btn_w = 80.0;
+        let input_w = w - 2.0 * PAD - 2.0 * (btn_w + 8.0);
+        let input_rect = Rect::from_min_size(Pos2::new(x + PAD, wy), Vec2::new(input_w, 30.0));
         p.rect(
             input_rect,
-            CornerRadius::same(6),
-            theme.panel_hi,
+            CornerRadius::same(7),
+            Color32::from_black_alpha(70),
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
         );
@@ -376,30 +281,20 @@ impl VelqorApp {
             .font(font(10.0, Weight::Regular))
             .text_color(theme.text)
             .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(9, 6))
+            .margin(egui::Margin::symmetric(9, 7))
             .min_size(Vec2::new(0.0, input_rect.height()))
             .align(egui::Align2::LEFT_CENTER)
             .desired_width(input_w - 16.0);
         let wallpaper_resp = ui.put(
-            Rect::from_min_max(
-                input_rect.min,
-                Pos2::new(input_rect.right() - 6.0, input_rect.bottom()),
-            ),
+            Rect::from_min_max(input_rect.min, Pos2::new(input_rect.right() - 6.0, input_rect.bottom())),
             wallpaper_edit,
         );
-        let apply_rect = Rect::from_min_size(
-            Pos2::new(input_rect.right() + 6.0, wy + 20.0),
-            Vec2::new(78.0, 28.0),
-        );
-        let mut apply =
-            wallpaper_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let apply_rect = Rect::from_min_size(Pos2::new(input_rect.right() + 8.0, wy), Vec2::new(btn_w, 30.0));
+        let mut apply = wallpaper_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if button(ui, apply_rect, tr("Aplicar"), ButtonKind::Primary, theme).clicked() {
             apply = true;
         }
-        let remove_rect = Rect::from_min_size(
-            Pos2::new(apply_rect.right() + 6.0, wy + 20.0),
-            Vec2::new(78.0, 28.0),
-        );
+        let remove_rect = Rect::from_min_size(Pos2::new(apply_rect.right() + 8.0, wy), Vec2::new(btn_w, 30.0));
         if self.wallpaper.is_some()
             && button(ui, remove_rect, tr("Remover"), ButtonKind::Outline, theme).clicked()
         {
@@ -411,15 +306,84 @@ impl VelqorApp {
         }
         text(
             p,
-            Pos2::new(x, wy + 54.0),
+            Pos2::new(x + PAD, wy + 38.0),
             tr("PNG, JPG, WebP ou GIF. Também dá para arrastar o arquivo para a janela."),
             9.5,
             Weight::Regular,
             theme.text_faint,
         );
 
-        reset
+        false
     }
+}
+
+const EFFECTS_H: f32 = 122.0;
+const WALLPAPER_H: f32 = 106.0;
+
+/// Cartão de seção: fundo levemente mais claro, borda suave e título.
+fn section_card(p: &egui::Painter, rect: Rect, title: &str, theme: &Theme) {
+    p.rect(
+        rect,
+        CornerRadius::same(12),
+        alpha(theme.panel_hi, 110),
+        Stroke::new(1.0, theme.border_soft),
+        StrokeKind::Inside,
+    );
+    text(p, Pos2::new(rect.left() + 16.0, rect.top() + 13.0), title, 11.5, Weight::SemiBold, theme.text);
+}
+
+/// Campo de texto de cor hexadecimal; devolve `true` quando o texto mudou.
+fn hex_field(ui: &mut Ui, p: &egui::Painter, rect: Rect, buf: &mut String, theme: &Theme) -> bool {
+    p.rect(
+        rect,
+        CornerRadius::same(7),
+        Color32::from_black_alpha(70),
+        Stroke::new(1.0, theme.border_soft),
+        StrokeKind::Inside,
+    );
+    let edit = egui::TextEdit::singleline(buf)
+        .font(font(11.0, Weight::Regular))
+        .text_color(theme.text)
+        .frame(egui::Frame::NONE)
+        .margin(egui::Margin::symmetric(9, 6))
+        .min_size(Vec2::new(0.0, rect.height()))
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(rect.width() - 10.0);
+    ui.put(rect, edit).changed()
+}
+
+/// Interruptor com rótulo; devolve `true` quando foi clicado.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn toggle_switch(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    pos: Pos2,
+    on: bool,
+    label: &str,
+    id: &str,
+    accent: Color32,
+    theme: &Theme,
+    tip: Option<&str>,
+) -> bool {
+    let sw = Rect::from_min_size(pos, Vec2::new(38.0, 20.0));
+    p.rect_filled(sw, CornerRadius::same(10), if on { accent } else { theme.panel_hi });
+    p.circle_filled(
+        Pos2::new(if on { sw.right() - 10.0 } else { sw.left() + 10.0 }, sw.center().y),
+        7.0,
+        if on { Color32::WHITE } else { theme.text_faint },
+    );
+    text(p, Pos2::new(sw.right() + 10.0, sw.center().y - 7.5), label, 10.5, Weight::Medium, theme.text_dim);
+    let mut resp = ui
+        .interact(
+            Rect::from_min_size(Pos2::new(pos.x - 2.0, pos.y - 4.0), Vec2::new(170.0, 28.0)),
+            ui.scope_id().with(id),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if let Some(t) = tip {
+        resp = resp.on_hover_text(t);
+    }
+    resp.clicked()
 }
 
 /// Tamanho de referência da janela do player (o mock é desenhado nessa escala).
@@ -428,7 +392,7 @@ const MOCK_H: f32 = 671.0;
 
 /// Altura total do conteúdo da aba para uma largura `w` (o mock mantém a proporção do player).
 pub(super) fn appearance_height(w: f32) -> f32 {
-    310.0 + MOCK_H * (w / MOCK_W)
+    492.0 + MOCK_H * (w / MOCK_W)
 }
 
 /// Retângulo arredondado preenchido com gradiente. `color_at(tx, ty)` recebe a
@@ -488,6 +452,7 @@ fn draw_mini_player(
     area: Rect,
     theme: &Theme,
     bg: [u8; 3],
+    logo_color: Color32,
     now: (&str, &str),
     playing: bool,
     volume: f32,
@@ -509,8 +474,8 @@ fn draw_mini_player(
 
     // ---- cabeçalho ----
     let logo = pt(35.0, 36.0);
-    p.circle_stroke(logo, 15.0 * k, Stroke::new(1.5, accent));
-    text_center(p, logo, "V", fs(19.0), Weight::Bold, accent);
+    p.circle_stroke(logo, 15.0 * k, Stroke::new(1.5, logo_color));
+    text_center(p, logo, "V", fs(19.0), Weight::Bold, logo_color);
     text(p, pt(58.0, 19.0), "Velqor", fs(19.0), Weight::Bold, theme.text);
     text(p, pt(59.0, 44.0), tr("SEU PLAYER"), fs(8.5), Weight::SemiBold, theme.text_faint);
     p.rect(rc(165.0, 15.0, 530.0, 38.0), cr(12.0), alpha(panel_hi, 230), stroke, StrokeKind::Inside);

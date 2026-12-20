@@ -42,6 +42,8 @@ struct Now {
     end: i64,
     cover: Option<String>,
     link: Option<String>,
+    /// Música pausada: sem contagem de tempo, só a faixa e o aviso "Pausado".
+    paused: bool,
 }
 
 impl Discord {
@@ -56,6 +58,15 @@ impl Discord {
     /// Publica a faixa atual. Chamadas repetidas são baratas; o app só
     /// reenvia quando a faixa, o estado ou a posição mudam de verdade.
     pub fn set(&self, track: &Track, position: f64) {
+        self.publish(track, position, false);
+    }
+
+    /// Publica a faixa atual como pausada (sem barra de progresso).
+    pub fn set_paused(&self, track: &Track) {
+        self.publish(track, 0.0, true);
+    }
+
+    fn publish(&self, track: &Track, position: f64, paused: bool) {
         let cover = track
             .cover_url
             .as_deref()
@@ -77,6 +88,7 @@ impl Discord {
             end: start + duration,
             cover,
             link,
+            paused,
         }));
     }
 
@@ -147,7 +159,11 @@ fn run(rx: Receiver<Command>) {
 fn activity(now: &Now) -> activity::Activity<'_> {
     let mut assets = activity::Assets::new()
         .small_image(APP_ASSET)
-        .small_text("Velqor")
+        .small_text(if now.paused {
+            tr("Velqor · Pausado").to_string()
+        } else {
+            "Velqor".to_string()
+        })
         .large_text(if now.album.trim().is_empty() {
             tr("Ouvindo no Velqor").to_string()
         } else {
@@ -164,8 +180,10 @@ fn activity(now: &Now) -> activity::Activity<'_> {
         .activity_type(activity::ActivityType::Listening)
         .details(clip(&now.title, 128))
         .state(clip(&now.artist, 128))
-        .assets(assets)
-        .timestamps(activity::Timestamps::new().start(now.start).end(now.end));
+        .assets(assets);
+    if !now.paused {
+        act = act.timestamps(activity::Timestamps::new().start(now.start).end(now.end));
+    }
     if let Some(link) = &now.link {
         act = act.details_url(link.as_str());
     }

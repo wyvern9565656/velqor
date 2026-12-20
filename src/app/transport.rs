@@ -29,10 +29,18 @@ impl VelqorApp {
             Pos2::new(info_x + info_w + 10.0, art.bottom() + 9.0),
         );
         // Audio-reactive bars across the player card (the visualizer).
-        let bars = 96usize;
-        let slot = card.width() / bars as f32;
+        let (viz_on, viz_style, _) = self.visualizer_config();
+        let bars = if viz_on && viz_style == crate::model::VisualizerStyle::Bars { 96usize } else { 0 };
+        let slot = card.width() / bars.max(1) as f32;
         let bar_w = (slot * 0.46).clamp(1.5, 5.0);
         let max_h = (card.height() - 22.0).max(18.0);
+        if viz_on && viz_style == crate::model::VisualizerStyle::Wave {
+            let zone = Rect::from_min_max(
+                Pos2::new(card.left() + 4.0, card.bottom() - 6.0 - max_h),
+                Pos2::new(card.right() - 4.0, card.bottom() - 6.0),
+            );
+            super::viz::draw_wave_in(p, zone, &self.wave, colorful, Some(group));
+        }
         for i in 0..bars {
             let energy = self.spectrum[i % self.spectrum.len()].clamp(0.0, 1.0);
             let h = (2.0 + energy * max_h).min(max_h);

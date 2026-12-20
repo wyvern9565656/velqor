@@ -41,7 +41,11 @@ fn index_path() -> PathBuf {
 }
 
 pub fn load_index() -> CacheIndex {
-    crate::storage::read_json(&index_path()).unwrap_or_default()
+    let mut index: CacheIndex = crate::storage::read_json(&index_path()).unwrap_or_default();
+    for entry in &mut index.entries {
+        ytmusic::fill_cached_duration(&mut entry.track);
+    }
+    index
 }
 
 fn save_index(index: &CacheIndex) {
@@ -151,6 +155,26 @@ impl VelqorApp {
             self.cache_index.entries.push(CacheEntry { track, last_used: now });
         }
         save_index(&self.cache_index);
+    }
+
+    /// Atualiza a duração de uma faixa no índice e nos downloads pendentes.
+    pub(crate) fn cache_update_duration(&mut self, id: &str, secs: f64) {
+        let mut changed = false;
+        if let Some(t) = self.cache_pending.get_mut(id) {
+            if (t.duration - secs).abs() > 1.0 {
+                t.duration = secs;
+                changed = true;
+            }
+        }
+        for entry in &mut self.cache_index.entries {
+            if entry.track.id == id && (entry.track.duration - secs).abs() > 1.0 {
+                entry.track.duration = secs;
+                changed = true;
+            }
+        }
+        if changed {
+            save_index(&self.cache_index);
+        }
     }
 
     /// Faixa carregada do disco: marca como usada (e adota arquivos antigos).

@@ -114,7 +114,11 @@ impl VelqorApp {
         // Duração real: do decoder; no AAC do YouTube (ADTS) ele não sabe, então
         // lê do arquivo. Só mexe quando difere do que a faixa trazia.
         let decoded = self.audio.as_ref().and_then(|a| a.decoded_duration());
-        let real = decoded.or_else(|| {
+        let remembered = track
+            .video_id
+            .as_deref()
+            .and_then(crate::ytmusic::cached_duration);
+        let real = decoded.or(remembered).or_else(|| {
             if track.source == TrackSource::YouTube || (track.duration - 180.0).abs() < 0.5 {
                 crate::library::probe_duration(&track.path)
             } else {
@@ -135,9 +139,12 @@ impl VelqorApp {
         if let Some(video_id) = id.strip_prefix("yt-") {
             crate::ytmusic::remember_duration(video_id, secs);
         }
-        let fix = |t: &mut Track| {
+        let fix = |t: &mut Track| -> bool {
             if t.id == id && (t.duration - secs).abs() > 1.0 {
                 t.duration = secs;
+                true
+            } else {
+                false
             }
         };
         if let Some(t) = self.playback.track.as_mut() {
@@ -148,10 +155,84 @@ impl VelqorApp {
             &mut self.library_tracks,
             &mut self.home_tracks,
             &mut self.liked_tracks,
+            &mut self.remote_history,
+            &mut self.search_tracks,
         ] {
             for t in list.iter_mut() {
                 fix(t);
             }
+        }
+        if let LoadState::Ready(view) = &mut self.artist_view {
+            for t in view.top_tracks.iter_mut() {
+                fix(t);
+            }
+        }
+        if let LoadState::Ready(view) = &mut self.album_view {
+            for t in view.tracks.iter_mut() {
+                fix(t);
+            }
+        }
+        if let LoadState::Ready(view) = &mut self.playlist_view {
+            for t in view.tracks.iter_mut() {
+                fix(t);
+            }
+        }
+        let mut history_changed = false;
+        for t in &mut self.local_history {
+            history_changed |= fix(t);
+        }
+        if history_changed {
+            save_history(&self.local_history);
+        }
+        self.refresh_history();
+        let mut playlist_changed = false;
+        for pl in &mut self.user_playlists {
+            for t in &mut pl.tracks {
+                playlist_changed |= fix(t);
+            }
+        }
+        if playlist_changed {
+            save_playlists(&self.user_playlists);
+        }
+        if let Some(t) = self.settings.last_track.as_mut() {
+            if fix(t) {
+                save_settings(&self.settings);
+            }
+        }
+        if let Some(t) = self.draft.last_track.as_mut() {
+            fix(t);
+        }
+        self.cache_update_duration(id, secs);
+    }
+
+    /// Faixas do YouTube Music costumam chegar sem duração (perfil do artista,
+    /// rádio, histórico). Aqui: usa a duração já lembrada e pede as que faltam
+    /// ao YouTube Music, só para a lista que está na tela e sem repetir pedidos.
+    pub(super) fn request_missing_durations(&mut self) {
+        if self.spec_time - self.duration_scan_at < 0.4 {
+            return;
+        }
+        self.duration_scan_at = self.spec_time;
+        let mut known: Vec<(String, f64)> = Vec::new();
+        let mut ask: Vec<String> = Vec::new();
+        for t in self.tracks.iter() {
+            if t.duration > 0.0 || t.source != TrackSource::YouTube {
+                continue;
+            }
+            let Some(video_id) = t.video_id.as_ref() else {
+                continue;
+            };
+            if let Some(secs) = crate::ytmusic::cached_duration(video_id) {
+                known.push((t.id.clone(), secs));
+            } else if ask.len() < 40 && self.duration_asked.insert(video_id.clone()) {
+                ask.push(video_id.clone());
+            }
+        }
+        for (id, secs) in known {
+            self.set_track_duration(&id, secs);
+        }
+        if !ask.is_empty() {
+            self.yt.send(YtCommand::Durations(ask));
         }
     }
 

@@ -112,11 +112,66 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
             return Some(d);
         }
     }
+    if let Some(d) = adts_duration(path) {
+        if d > 1.0 {
+            return Some(d);
+        }
+    }
     let file = std::fs::File::open(path).ok()?;
     let decoder = rodio::Decoder::new(std::io::BufReader::new(file)).ok()?;
     rodio::Source::total_duration(&decoder)
         .map(|d| d.as_secs_f64())
         .filter(|d| *d > 1.0)
+}
+
+/// Duração de AAC/ADTS (o formato do cache do YouTube): soma os quadros pelo
+/// cabeçalho ADTS, já que esse contêiner não guarda a duração total.
+fn adts_duration(path: &Path) -> Option<f64> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if !matches!(ext.as_deref(), Some("aac" | "adts")) {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    const RATES: [u32; 13] = [
+        96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000,
+        7350,
+    ];
+    let mut pos = 0usize;
+    let mut frames = 0u64;
+    let mut samples = 0u64;
+    let mut rate = 0u32;
+    while pos + 7 <= data.len() {
+        let b = &data[pos..pos + 7];
+        if b[0] != 0xFF || (b[1] & 0xF0) != 0xF0 {
+            pos += 1;
+            continue;
+        }
+        let idx = ((b[2] >> 2) & 0x0F) as usize;
+        if idx >= RATES.len() {
+            pos += 1;
+            continue;
+        }
+        let len = (((b[3] & 0x03) as usize) << 11)
+            | ((b[4] as usize) << 3)
+            | (((b[5] & 0xE0) as usize) >> 5);
+        if len < 7 || pos + len > data.len() {
+            pos += 1;
+            continue;
+        }
+        let blocks = (b[6] & 0x03) as u64 + 1;
+        samples += 1024 * blocks;
+        rate = RATES[idx];
+        frames += 1;
+        pos += len;
+    }
+    if frames > 16 && rate > 0 {
+        Some(samples as f64 / rate as f64)
+    } else {
+        None
+    }
 }
 
 /// Metadados de um arquivo (tags via lofty, com fallback para o nome).

@@ -244,6 +244,17 @@ pub struct SearchResults {
     pub corrected: Option<String>,
 }
 
+/// Estilo do visualizador de áudio na barra do player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VisualizerStyle {
+    /// Barras de espectro (FFT).
+    #[default]
+    Bars,
+    /// Forma de onda (amostras no tempo).
+    Wave,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
     pub accent: [u8; 3],
@@ -292,6 +303,9 @@ pub struct AppSettings {
     /// capa que está tocando. Desligado, usam só a cor de destaque dos Ajustes.
     #[serde(default = "default_true")]
     pub dynamic_colors: bool,
+    /// Cor do ícone do Velqor no cabeçalho. `None` segue a cor de destaque.
+    #[serde(default)]
+    pub logo_color: Option<[u8; 3]>,
     /// Idioma da interface ("pt", "en", "es"). Quem já usava o app antes dos idiomas
     /// continua em português; instalações novas seguem o idioma do sistema.
     #[serde(default = "default_language_pt")]
@@ -312,6 +326,21 @@ pub struct AppSettings {
     /// Ajuste de sincronia da letra (segundos) por faixa; positivo atrasa a letra.
     #[serde(default)]
     pub lyric_offsets: std::collections::HashMap<String, f64>,
+    /// Rich Presence do Discord ligado.
+    #[serde(default = "default_true")]
+    pub discord_enabled: bool,
+    /// Mantém a presença no Discord mesmo com a música pausada (desligado por padrão).
+    #[serde(default)]
+    pub discord_show_paused: bool,
+    /// Mostra o visualizador de áudio na barra do player.
+    #[serde(default = "default_true")]
+    pub visualizer_enabled: bool,
+    /// Limite de quadros por segundo enquanto toca (0 = automático, na taxa do monitor).
+    #[serde(default)]
+    pub visualizer_fps: u32,
+    /// Barras de espectro ou forma de onda.
+    #[serde(default)]
+    pub visualizer_style: VisualizerStyle,
 }
 
 fn default_cache_limit() -> u64 {
@@ -360,12 +389,18 @@ impl Default for AppSettings {
             followed_artists: Vec::new(),
             liked_migrated: false,
             dynamic_colors: true,
+            logo_color: None,
             language: crate::i18n::Lang::detect().code().to_string(),
             cache_enabled: false,
             cache_limit_mb: default_cache_limit(),
             cache_evict_old: true,
             last_track: None,
             lyric_offsets: std::collections::HashMap::new(),
+            discord_enabled: true,
+            discord_show_paused: false,
+            visualizer_enabled: true,
+            visualizer_fps: 0,
+            visualizer_style: VisualizerStyle::Bars,
         }
     }
 }

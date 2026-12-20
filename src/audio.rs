@@ -12,6 +12,8 @@ use std::time::Duration;
 
 const ANALYZER_CAPACITY: usize = 8192;
 const FFT_SIZE: usize = 4096;
+/// Janela de amostras (~35 ms a 44,1 kHz) usada no desenho da forma de onda.
+const WAVE_WINDOW: usize = 1536;
 
 struct Analyzer {
     samples: VecDeque<f32>,
@@ -423,6 +425,33 @@ impl AudioPlayer {
             Err(_) => return self.spec.decay().to_vec(),
         };
         self.spec.bars(&samples, rate, bars).to_vec()
+    }
+
+    /// Forma de onda recente reduzida a `points` valores em -1..1 (o pico de cada trecho,
+    /// com sinal), para o visualizador em modo onda.
+    pub fn waveform(&self, points: usize) -> Vec<f32> {
+        if points == 0 {
+            return Vec::new();
+        }
+        let samples = match self.analyzer.lock() {
+            Ok(analyzer) => analyzer.snapshot(WAVE_WINDOW).0,
+            Err(_) => return vec![0.0; points],
+        };
+        if samples.is_empty() {
+            return vec![0.0; points];
+        }
+        let len = samples.len();
+        let step = len as f32 / points as f32;
+        (0..points)
+            .map(|i| {
+                let a = ((i as f32 * step) as usize).min(len - 1);
+                let b = (((i + 1) as f32 * step) as usize).clamp(a + 1, len);
+                samples[a..b]
+                    .iter()
+                    .copied()
+                    .fold(0.0f32, |peak, s| if s.abs() > peak.abs() { s } else { peak })
+            })
+            .collect()
     }
 }
 

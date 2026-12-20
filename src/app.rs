@@ -12,7 +12,9 @@ use crate::model::{
     DEFAULT_BACKGROUND, DEFAULT_GLASS_OPACITY, THEME_VERSION,
 };
 use crate::mpris::{self, Mpris, MprisHost, NowPlaying};
-use crate::storage::{load_history, load_playlists, load_settings, save_history, save_settings};
+use crate::storage::{
+    load_history, load_playlists, load_settings, save_history, save_playlists, save_settings,
+};
 use crate::watch::LibraryWatcher;
 use crate::ui::{
     self, alpha, button, fit, font, hex, icon, icon_button, lighten, mix, parse_hex,
@@ -51,6 +53,7 @@ mod table;
 mod tick;
 mod transport;
 mod visuals;
+mod viz;
 mod yt_events;
 use helpers::{greeting, local_lyrics, newest_tracks};
 use wallpaper::{is_wallpaper_file, Wallpaper};
@@ -102,6 +105,8 @@ pub struct VelqorApp {
     pub(crate) stats_requested: HashSet<String>,
     pub(crate) listen_track: Option<Track>,
     pub(crate) listen_secs: f64,
+    /// Relógio monotônico da última medição de escuta (não depende de quadros).
+    pub(crate) listen_clock: std::time::Instant,
     pub(crate) counts_rx: Option<Receiver<Vec<usize>>>,
     pub(crate) library_rx: Option<Receiver<Vec<Track>>>,
     pub(crate) add_folder: String,
@@ -120,7 +125,12 @@ pub struct VelqorApp {
     pub(crate) scrubbing: bool,
     pub(crate) resume_after_scrub: bool,
     pub(crate) spectrum: Vec<f32>,
+    /// Forma de onda suavizada (visualizador em modo onda).
+    pub(crate) wave: Vec<f32>,
     pub(crate) spec_time: f64,
+    /// Faixas cuja duração já foi pedida ao YouTube Music (evita pedir de novo).
+    pub(crate) duration_asked: HashSet<String>,
+    pub(crate) duration_scan_at: f64,
     pub(crate) status: String,
     pub(crate) rng: u64,
     pub(crate) library_tracks: Vec<Track>,
@@ -201,6 +211,8 @@ pub struct VelqorApp {
     pub(crate) discord: Discord,
     pub(crate) discord_track: Option<String>,
     pub(crate) discord_playing: bool,
+    /// A presença publicada no Discord está no estado "pausado".
+    pub(crate) discord_paused: bool,
     pub(crate) discord_pos: f64,
     pub(crate) discord_at: std::time::Instant,
     pub(crate) logo_mark: egui::TextureHandle,
@@ -296,9 +308,18 @@ impl VelqorApp {
             .unwrap_or_default();
         let local_history = load_history();
         let load_logo = |name: &str, bytes: &[u8]| {
-            let image = image::load_from_memory(bytes)
+            let mut image = image::load_from_memory(bytes)
                 .expect("ícone embutido inválido")
                 .to_rgba8();
+            // A marca do cabeçalho vira branca (só o alfa importa) para poder
+            // ser tingida com a cor de destaque na hora de desenhar.
+            if name == "velqor-mark" {
+                for px in image.pixels_mut() {
+                    px.0[0] = 255;
+                    px.0[1] = 255;
+                    px.0[2] = 255;
+                }
+            }
             let size = [image.width() as usize, image.height() as usize];
             let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
             cc.egui_ctx
@@ -337,6 +358,7 @@ impl VelqorApp {
             stats_requested: HashSet::new(),
             listen_track: None,
             listen_secs: 0.0,
+            listen_clock: std::time::Instant::now(),
             counts_rx: None,
             library_rx: None,
             add_folder: String::new(),
@@ -355,7 +377,10 @@ impl VelqorApp {
             scrubbing: false,
             resume_after_scrub: false,
             spectrum,
+            wave: vec![0.0; 256],
             spec_time: 0.0,
+            duration_asked: HashSet::new(),
+            duration_scan_at: 0.0,
             status: tr("Ajustes salvos").into(),
             rng: 0x9e37_79b9_7f4a_7c15,
             page: Page::Home,
@@ -421,6 +446,7 @@ impl VelqorApp {
             discord: Discord::start(),
             discord_track: None,
             discord_playing: false,
+            discord_paused: false,
             discord_pos: 0.0,
             discord_at: std::time::Instant::now(),
             ui_frames: 0,
@@ -501,11 +527,11 @@ impl eframe::App for VelqorApp {
         let screen = ui.max_rect();
         let p = ui.painter().clone();
         let p = &p;
+        // A tela inicial só aparece depois que a animação de abertura termina
+        // (inclusive o fade final).
         if let Some(a) = splash_alpha {
-            if a >= 1.0 {
-                self.paint_splash(p, screen, &theme, a);
-                return;
-            }
+            self.paint_splash(p, screen, &theme, a);
+            return;
         }
         let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
         if let Some(wallpaper) = &self.wallpaper {
@@ -619,11 +645,6 @@ impl eframe::App for VelqorApp {
         }
         if self.connect_open {
             self.draw_connect(ui, screen, &theme);
-        }
-        if let Some(a) = splash_alpha {
-            if a < 1.0 {
-                self.paint_splash(p, screen, &theme, a);
-            }
         }
         if self.immersive {
             self.draw_immersive(ui, screen, &theme);

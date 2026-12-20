@@ -6,6 +6,8 @@ pub(crate) enum Tab {
     Library,
     Equalizer,
     Audio,
+    Visualizer,
+    Discord,
     Cache,
     Shortcuts,
     Language,

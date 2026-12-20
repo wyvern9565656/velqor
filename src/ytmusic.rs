@@ -29,6 +29,9 @@ pub enum YtCommand {
     ArtistRadio(String),
     /// Só a foto do artista (usada nas estatísticas).
     ArtistImage(String),
+    /// Descobre a duração de faixas que vieram sem ela (ex.: "músicas populares"
+    /// do perfil do artista). Cada resposta chega como `YtEvent::StreamDuration`.
+    Durations(Vec<String>),
     LoadHome,
     LoadLiked,
     LoadHistory,
@@ -341,6 +344,37 @@ async fn handle(cmd: YtCommand, rp: &RustyPipe, events: &Sender<YtEvent>) {
                 .map_err(|e| crate::tr_fmt!("Perfil do artista indisponível: {e}", "Artist profile unavailable: {e}", "Perfil del artista no disponible: {e}"))
                 .map(|artist| artist_view(artist));
             let _ = events.send(YtEvent::Artist(result));
+        }
+        YtCommand::Durations(ids) => {
+            let rp = rp.clone();
+            let events = events.clone();
+            tokio::spawn(async move {
+                // No máximo 4 consultas ao mesmo tempo, para não estrangular a conexão.
+                let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+                for id in ids {
+                    let Ok(permit) = gate.clone().acquire_owned().await else {
+                        break;
+                    };
+                    let rp = rp.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        let secs = rp
+                            .query()
+                            .music_details(&id)
+                            .await
+                            .ok()
+                            .and_then(|details| details.track.duration)
+                            .map(|d| d as f64);
+                        if let Some(secs) = secs.filter(|s| *s > 1.0) {
+                            let _ = events.send(YtEvent::StreamDuration {
+                                id: format!("yt-{id}"),
+                                secs,
+                            });
+                        }
+                    });
+                }
+            });
         }
         YtCommand::ArtistImage(id) => {
             let rp = rp.clone();
@@ -849,8 +883,25 @@ pub fn remember_duration(video_id: &str, secs: f64) {
     }
 }
 
-fn cached_duration(video_id: &str) -> Option<f64> {
+pub fn cached_duration(video_id: &str) -> Option<f64> {
     duration_cache().lock().ok()?.get(video_id).copied()
+}
+
+/// Preenche a duração de uma faixa salva (histórico, cache, playlists) quando
+/// ela ainda está zerada, usando a duração lembrada do player do YouTube.
+pub fn fill_cached_duration(track: &mut crate::model::Track) {
+    if track.duration > 0.0 {
+        return;
+    }
+    let video_id = track
+        .video_id
+        .as_deref()
+        .or_else(|| track.id.strip_prefix("yt-"));
+    if let Some(d) = video_id.and_then(cached_duration) {
+        if d > 1.0 {
+            track.duration = d;
+        }
+    }
 }
 
 fn track_from_item(item: TrackItem) -> Track {

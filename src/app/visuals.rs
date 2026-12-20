@@ -13,7 +13,10 @@ impl VelqorApp {
                 return None;
             };
             let now = ctx.input(|i| i.time);
-            let total = splash.frame_count() as f32 / crate::splash::FPS;
+            let fps = crate::splash::FPS * crate::splash::SPEED;
+            let start = crate::splash::START_FRAME.min(splash.frame_count().saturating_sub(1));
+            let frames = splash.frame_count().saturating_sub(start).max(1);
+            let total = frames as f32 / fps;
             let started = *splash.started.get_or_insert(now);
             let skip = ctx.input(|i| {
                 i.events.iter().any(|e| {
@@ -28,7 +31,7 @@ impl VelqorApp {
                 splash.started = Some(now - total as f64);
             }
             let elapsed = (now - splash.started.unwrap_or(started)) as f32;
-            let idx = (elapsed * crate::splash::FPS) as usize;
+            let idx = start + (elapsed * fps) as usize;
             let idx = idx.min(splash.frame_count().saturating_sub(1));
             if idx != splash.index || splash.texture.is_none() {
                 if let Some(image) = crate::splash::decode(idx) {

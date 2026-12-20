@@ -119,6 +119,9 @@ pub fn load_history() -> Vec<Track> {
     let path = config_dir().join("history.json");
     if let Some(mut tracks) = read_json::<Vec<Track>>(&path) {
         canonicalize_ids(&mut tracks);
+        for t in &mut tracks {
+            crate::ytmusic::fill_cached_duration(t);
+        }
         return tracks;
     }
     Vec::new()
@@ -153,6 +156,9 @@ pub fn load_playlists() -> Vec<UserPlaylist> {
     if let Some(mut list) = read_json::<Vec<UserPlaylist>>(&path) {
         for pl in &mut list {
             canonicalize_ids(&mut pl.tracks);
+            for t in &mut pl.tracks {
+                crate::ytmusic::fill_cached_duration(t);
+            }
         }
         return list;
     }

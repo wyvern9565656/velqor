@@ -54,17 +54,37 @@ impl VelqorApp {
     }
 
     /// Mantém o Rich Presence do Discord alinhado com a faixa atual.
-    /// Só publica enquanto está tocando; pausar remove a presença.
+    /// Respeita os ajustes: desligado não publica nada; pausar remove a presença,
+    /// a menos que "mostrar mesmo pausado" esteja ligado.
     pub(super) fn sync_discord(&mut self) {
+        if !self.settings.discord_enabled {
+            self.clear_discord();
+            return;
+        }
         let Some(track) = self.current().cloned() else {
             self.clear_discord();
             return;
         };
         if !self.playback.playing {
-            self.clear_discord();
+            if !self.settings.discord_show_paused {
+                self.clear_discord();
+                return;
+            }
+            let same = self.discord_playing
+                && self.discord_paused
+                && self.discord_track.as_deref() == Some(track.id.as_str());
+            if same {
+                return;
+            }
+            self.discord.set_paused(&track);
+            self.discord_track = Some(track.id.clone());
+            self.discord_playing = true;
+            self.discord_paused = true;
             return;
         }
-        let same = self.discord_playing && self.discord_track.as_deref() == Some(track.id.as_str());
+        let same = self.discord_playing
+            && !self.discord_paused
+            && self.discord_track.as_deref() == Some(track.id.as_str());
         let expected = self.discord_pos + self.discord_at.elapsed().as_secs_f64();
         let jumped = same && (self.playback.position - expected).abs() > 2.0;
         if same && !jumped {
@@ -73,6 +93,7 @@ impl VelqorApp {
         self.discord.set(&track, self.playback.position);
         self.discord_track = Some(track.id.clone());
         self.discord_playing = true;
+        self.discord_paused = false;
         self.discord_pos = self.playback.position;
         self.discord_at = std::time::Instant::now();
     }
@@ -81,6 +102,7 @@ impl VelqorApp {
         if self.discord_playing {
             self.discord.clear();
             self.discord_playing = false;
+            self.discord_paused = false;
             self.discord_track = None;
         }
     }

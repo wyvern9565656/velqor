@@ -59,6 +59,8 @@ impl VelqorApp {
                     (Tab::Library, tr("Biblioteca"), Icon::Folder),
                     (Tab::Equalizer, tr("Equalizador"), Icon::Equalizer),
                     (Tab::Audio, tr("Áudio"), Icon::Volume),
+                    (Tab::Visualizer, tr("Visualizador"), Icon::Equalizer),
+                    (Tab::Discord, tr("Discord"), Icon::Music),
                     (Tab::Cache, tr("Cache"), Icon::Offline),
                     (Tab::Shortcuts, tr("Atalhos"), Icon::Keyboard),
                     (Tab::Language, tr("Idioma"), Icon::Globe),
@@ -144,6 +146,11 @@ impl VelqorApp {
                     Tab::Library => (tr("Biblioteca"), tr("Pastas e fontes da sua música")),
                     Tab::Equalizer => (tr("Equalizador"), tr("Ajuste fino do som e volume")),
                     Tab::Audio => (tr("Áudio"), tr("Saída e volume do player")),
+                    Tab::Visualizer => (
+                        tr("Visualizador"),
+                        tr("Barras, onda e taxa de quadros do player"),
+                    ),
+                    Tab::Discord => (tr("Discord"), tr("Rich Presence: o que você está ouvindo")),
                     Tab::Cache => (tr("Cache"), tr("Músicas guardadas para ouvir offline")),
                     Tab::Shortcuts => (tr("Atalhos"), tr("Controles rápidos do Velqor")),
                     Tab::Language => (tr("Idioma"), tr("Idioma da interface")),
@@ -212,6 +219,8 @@ impl VelqorApp {
                         }
                     }
                     Tab::Audio => self.draw_audio_tab(ui, body, &shell_theme),
+                    Tab::Visualizer => self.draw_visualizer_tab(ui, body, &shell_theme),
+                    Tab::Discord => self.draw_discord_tab(ui, body, &shell_theme),
                     Tab::Cache => self.draw_cache_tab(ui, body, &shell_theme),
                     Tab::Shortcuts => settings::draw_shortcuts(ui, body, &shell_theme),
                     Tab::Language => self.draw_language_tab(ui, body, &shell_theme),
@@ -296,6 +305,7 @@ impl VelqorApp {
             self.draft.glass = false;
             self.draft.glass_opacity = DEFAULT_GLASS_OPACITY;
             self.draft.dynamic_colors = true;
+            self.draft.logo_color = None;
             self.accent_hex = hex(DEFAULT_ACCENT);
             self.bg_hex = hex(DEFAULT_BACKGROUND);
             self.set_status(tr("Tema padrão restaurado"));

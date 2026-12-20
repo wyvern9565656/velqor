@@ -21,7 +21,7 @@ impl VelqorApp {
             self.logo_mark.id(),
             logo_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            self.settings.logo_color.map(ui::rgb).unwrap_or(theme.accent),
         );
         text(
             p,

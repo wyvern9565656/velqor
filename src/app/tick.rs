@@ -27,7 +27,7 @@ impl VelqorApp {
                 self.on_track_end();
             }
         }
-        self.track_listening(dt);
+        self.track_listening();
         self.remember_last_track();
         self.sync_discord();
         self.sync_mpris();
@@ -40,6 +40,7 @@ impl VelqorApp {
         self.spec_time += dt;
         self.poll_yt(ctx);
         self.poll_library();
+        self.request_missing_durations();
         self.sync_dock();
         // Pastas da biblioteca mudaram: relê a lista sozinho.
         if self
@@ -65,7 +66,7 @@ impl VelqorApp {
                 self.on_track_end();
             }
         }
-        self.track_listening(dt);
+        self.track_listening();
         self.remember_last_track();
         // Timer de sono: para a reprodução quando o prazo vence.
         if let Some(deadline) = self.sleep_deadline {
@@ -79,17 +80,57 @@ impl VelqorApp {
         }
         self.sync_discord();
 
-        let live = if self.playback.playing {
-            self.audio
-                .as_mut()
-                .map(|a| a.spectrum(self.spectrum.len()))
-                .unwrap_or_else(|| vec![0.0; self.spectrum.len()])
-        } else {
-            vec![0.0; self.spectrum.len()]
-        };
-        for (index, band) in self.spectrum.iter_mut().enumerate() {
-            let target = live.get(index).copied().unwrap_or(0.0);
-            *band += (target - *band) * if self.playback.playing { 0.45 } else { 0.16 };
+        // Visualizador: com a janela de ajustes aberta vale o rascunho, para a
+        // pré-visualização acompanhar o que está sendo escolhido.
+        let (viz_on, viz_style, viz_fps) = self.visualizer_config();
+        if viz_on {
+            let playing = self.playback.playing;
+            // Suavização independente da taxa de quadros (calibrada para 60 fps),
+            // senão limitar o FPS deixaria as barras mais "lentas".
+            let smooth = |per_frame: f64| (1.0 - (1.0 - per_frame).powf(dt * 60.0)) as f32;
+            match viz_style {
+                crate::model::VisualizerStyle::Bars => {
+                    let live = if playing {
+                        self.audio
+                            .as_mut()
+                            .map(|a| a.spectrum(self.spectrum.len()))
+                            .unwrap_or_else(|| vec![0.0; self.spectrum.len()])
+                    } else {
+                        vec![0.0; self.spectrum.len()]
+                    };
+                    let k = smooth(if playing { 0.45 } else { 0.16 });
+                    for (index, band) in self.spectrum.iter_mut().enumerate() {
+                        let target = live.get(index).copied().unwrap_or(0.0);
+                        *band += (target - *band) * k;
+                    }
+                }
+                crate::model::VisualizerStyle::Wave => {
+                    let live = if playing {
+                        self.audio
+                            .as_ref()
+                            .map(|a| a.waveform(self.wave.len()))
+                            .unwrap_or_else(|| vec![0.0; self.wave.len()])
+                    } else {
+                        vec![0.0; self.wave.len()]
+                    };
+                    // Alisa o contorno (2 passadas de [1 2 1]/4) para a linha ficar
+                    // com ondulações arredondadas, sem dentes.
+                    let mut live = live;
+                    if live.len() >= 3 {
+                        for _ in 0..2 {
+                            let src = live.clone();
+                            for i in 1..src.len() - 1 {
+                                live[i] = (src[i - 1] + 2.0 * src[i] + src[i + 1]) * 0.25;
+                            }
+                        }
+                    }
+                    let k = smooth(if playing { 0.55 } else { 0.16 });
+                    for (index, point) in self.wave.iter_mut().enumerate() {
+                        let target = live.get(index).copied().unwrap_or(0.0);
+                        *point += (target - *point) * k;
+                    }
+                }
+            }
         }
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -170,7 +211,15 @@ impl VelqorApp {
         self.sync_mpris();
 
         if self.playback.playing || self.yt_loading || self.stream_pending.is_some() {
-            ctx.request_repaint();
+            // FPS limitado: redesenha só no intervalo escolhido (0 = automático,
+            // na taxa do monitor). Sem visualizador não há por que redesenhar a
+            // 60+ quadros: o progresso da faixa fica liso em 30.
+            let fps = if viz_on { viz_fps } else { 30 };
+            if self.playback.playing && fps > 0 {
+                ctx.request_repaint_after(Duration::from_secs_f64(1.0 / fps as f64));
+            } else {
+                ctx.request_repaint();
+            }
         } else {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
