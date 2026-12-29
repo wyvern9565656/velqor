@@ -122,6 +122,7 @@ impl VelqorApp {
             let hint = match self.page {
                 Page::Liked => tr("Pesquisar nas suas Curtidas"),
                 Page::Offline => tr("Pesquisar no Offline"),
+                Page::History => tr("Pesquisar no Histórico"),
                 Page::Local => tr("Buscar local · Enter busca no YouTube Music"),
                 _ => tr("Buscar músicas, artistas, álbuns, playlists"),
             };

@@ -258,7 +258,7 @@ impl VelqorApp {
             }
         }
 
-        // Modo de exibição.
+        // ================= Modo de exibição =================
         let my = oy + 44.0;
         text(p, Pos2::new(x + PAD, my), tr("Modo de exibição"), 10.5, Weight::Medium, theme.text_dim);
         let modes = [
@@ -309,55 +309,67 @@ impl VelqorApp {
                 if active { theme.accent } else { theme.text_dim },
             );
             if hovered && ui.input(|i| i.pointer.any_click()) {
-                if self.draft.display_mode != mode {
-                    self.draft.display_mode = mode;
-                }
+                self.draft.display_mode = mode;
             }
             mx += label_w + 6.0;
         }
 
-        // Cor do vidro (só aplica nos modos vidro/translúcido).
+        // ================= Cor do vidro =================
         let cy = my + 50.0;
-        let glass_active = matches!(
+        let glass_mode = matches!(
             self.draft.display_mode,
             DisplayMode::Glass | DisplayMode::Translucent
         );
         let glass_col = ui::rgb(self.draft.glass_color);
-        text(p, Pos2::new(x + PAD, cy), tr("Cor do vidro"), 10.5, Weight::Medium, if glass_active { theme.text_dim } else { theme.text_faint });
+        text(
+            p,
+            Pos2::new(x + PAD, cy),
+            tr("Cor do vidro"),
+            10.5,
+            Weight::Medium,
+            if glass_mode { theme.text_dim } else { theme.text_faint },
+        );
         let sw = Rect::from_center_size(
             Pos2::new(x + PAD + 22.0, cy + 22.0),
-            Vec2::splat(20.0),
+            Vec2::splat(22.0),
         );
-        let glass_sel = self.draft.display_mode == DisplayMode::Glass || self.draft.display_mode == DisplayMode::Translucent;
-        p.rect_filled(sw, CornerRadius::same(5), if glass_sel { glass_col } else { Color32::from_black_alpha(40) });
-        p.rect_stroke(sw, CornerRadius::same(5), Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
-        let sw_hit = ui.interact(
-            sw.expand(4.0),
-            ui.scope_id().with("glass-color"),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if sw_hit.clicked() && glass_sel {
-            // Abre um seletor de matiz simples: ciclo pelas cores de destaque.
+        p.rect_filled(sw, CornerRadius::same(6), if glass_mode { glass_col } else { Color32::from_black_alpha(40) });
+        p.rect_stroke(
+            sw,
+            CornerRadius::same(6),
+            Stroke::new(1.5, if glass_mode { glass_col } else { theme.border_soft }),
+            StrokeKind::Inside,
+        );
+        let sw_hit = ui
+            .interact(
+                sw.expand(6.0),
+                ui.scope_id().with("glass-color"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if sw_hit.clicked() && glass_mode {
             let hues = ACCENT_PRESETS;
             let idx = hues
                 .iter()
                 .position(|(_, c)| *c == self.draft.glass_color)
                 .unwrap_or(0);
-            let next = hues[(idx + 1) % hues.len()].1;
-            self.draft.glass_color = next;
+            self.draft.glass_color = hues[(idx + 1) % hues.len()].1;
         }
         text(
             p,
-            Pos2::new(sw.right() + 10.0, cy + 17.0),
-            if glass_sel { tr("Clique para trocar a cor do vidro") } else { tr("Somente nos modos Vidro e Translúcido") },
+            Pos2::new(sw.right() + 12.0, cy + 17.0),
+            if glass_mode {
+                tr("Clique para trocar a cor do vidro")
+            } else {
+                tr("Somente nos modos Vidro e Translúcido")
+            },
             9.0,
             Weight::Regular,
-            if glass_sel { theme.text_faint } else { theme.text_faint },
+            theme.text_faint,
         );
 
-        // Fonte da interface.
-        let fy = cy + 44.0;
+        // ================= Fonte da interface =================
+        let fy = cy + 52.0;
         text(p, Pos2::new(x + PAD, fy), tr("Fonte da interface"), 10.5, Weight::Medium, theme.text_dim);
         let fonts = [
             (FontFamily::Outfit, tr("Outfit")),
@@ -406,9 +418,7 @@ impl VelqorApp {
                 if active { theme.accent } else { theme.text_dim },
             );
             if hovered && ui.input(|i| i.pointer.any_click()) {
-                if self.draft.font != font {
-                    self.draft.font = font;
-                }
+                self.draft.font = font;
             }
             fx += label_w + 6.0;
         }

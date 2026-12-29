@@ -1,6 +1,7 @@
 //! Biblioteca local, histórico, curtidas e abertura/fechamento dos ajustes.
 
 use crate::i18n::tr;
+use crate::model::AudioEffect;
 use super::*;
 
 impl VelqorApp {
@@ -32,11 +33,13 @@ impl VelqorApp {
             self.draft.theme_version = THEME_VERSION;
             self.settings = self.draft.clone();
             if let Some(a) = &self.audio {
-                a.set_eq(
-                    self.settings.eq_enabled,
-                    self.settings.eq_gains,
-                    self.settings.normalize,
-                );
+                // Aplica o efeito especial (bass boost usa curva dedicada).
+                let eq_gains = if self.settings.audio_effect == AudioEffect::BassBoost {
+                    crate::eq::BASS_BOOST_GAINS
+                } else {
+                    self.settings.eq_gains
+                };
+                a.set_eq(self.settings.eq_enabled, eq_gains, self.settings.normalize);
             }
             save_settings(&self.settings);
             self.draft.cache_limit_mb = self.draft.cache_limit_mb.max(crate::cache::MIN_LIMIT_MB);

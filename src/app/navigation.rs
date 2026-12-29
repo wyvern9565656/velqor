@@ -218,6 +218,14 @@ impl VelqorApp {
                 })
                 .cloned()
                 .collect(),
+            Page::History => self.history_tracks.iter()
+                .filter(|t| {
+                    t.title.to_lowercase().contains(&q)
+                        || t.artist.to_lowercase().contains(&q)
+                        || t.album.to_lowercase().contains(&q)
+                })
+                .cloned()
+                .collect(),
             _ => Vec::new(),
         };
         let n = list.len();

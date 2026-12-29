@@ -117,13 +117,18 @@ impl VelqorApp {
         if let Some(audio) = &mut self.audio {
             if audio.load(&track.path) {
                 audio.volume(self.volume);
-                // Efeito especial: slowed reduz a velocidade; reverb é ligado/desligado.
-                let (speed, reverb_on) = match self.settings.audio_effect {
-                    AudioEffect::None => (self.settings.playback_speed, false),
-                    AudioEffect::BassBoost => (self.settings.playback_speed, false),
-                    AudioEffect::Slowed => (0.8, false),
-                    AudioEffect::Reverb => (self.settings.playback_speed, true),
-                    AudioEffect::SlowedReverb => (0.8, true),
+                // Efeito especial: slowed reduz a velocidade; reverb é ligado/desligado;
+                // bass boost aplica uma curva de equalização dedicada.
+                let (speed, reverb_on, eq_gains) = match self.settings.audio_effect {
+                    AudioEffect::None => (self.settings.playback_speed, false, None),
+                    AudioEffect::BassBoost => (
+                        self.settings.playback_speed,
+                        false,
+                        Some(crate::eq::BASS_BOOST_GAINS),
+                    ),
+                    AudioEffect::Slowed => (0.8, false, None),
+                    AudioEffect::Reverb => (self.settings.playback_speed, true, None),
+                    AudioEffect::SlowedReverb => (0.8, true, None),
                 };
                 audio.set_speed(speed);
                 let rp = if reverb_on {
@@ -132,6 +137,15 @@ impl VelqorApp {
                     crate::dsp::ReverbParams::default()
                 };
                 audio.set_reverb(rp.enabled, rp.room_size, rp.damp, rp.mix, rp.wet_level);
+                if let Some(gains) = eq_gains {
+                    audio.set_eq(true, gains, self.settings.normalize);
+                } else {
+                    audio.set_eq(
+                        self.settings.eq_enabled,
+                        self.settings.eq_gains,
+                        self.settings.normalize,
+                    );
+                }
                 if self.playback.playing {
                     audio.play();
                 } else {

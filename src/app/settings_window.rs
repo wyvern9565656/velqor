@@ -211,9 +211,15 @@ impl VelqorApp {
                     Tab::Equalizer => {
                         if crate::eq::draw_tab(ui, body, &shell_theme, &mut self.draft) {
                             if let Some(a) = &self.audio {
+                                // Aplica o efeito especial (bass boost usa curva dedicada).
+                                let eq_gains = if self.draft.audio_effect == AudioEffect::BassBoost {
+                                    crate::eq::BASS_BOOST_GAINS
+                                } else {
+                                    self.draft.eq_gains
+                                };
                                 a.set_eq(
                                     self.draft.eq_enabled,
-                                    self.draft.eq_gains,
+                                    eq_gains,
                                     self.draft.normalize,
                                 );
                                 // Aplica o efeito especial (velocidade + reverb).
@@ -759,7 +765,7 @@ impl VelqorApp {
         );
 
         // Velocidade de reprodução.
-        let sy = vy + 62.0;
+        let sy = qy + 62.0;
         text(
             p,
             Pos2::new(body.left(), sy),

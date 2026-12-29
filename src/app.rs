@@ -580,27 +580,25 @@ impl eframe::App for VelqorApp {
             };
             p.image(texture.id(), screen, uv, Color32::WHITE);
         }
-        // Alfa de fundo conforme o modo de exibição.
-        let bg_alpha = match self.settings.display_mode {
+        // Cor de fundo conforme o modo de exibição. Nos modos vidro/translúcido
+        // usa a cor do vidro selecionada pelo usuário (não fica só preto).
+        let (bg_color, bg_alpha) = match self.settings.display_mode {
             DisplayMode::Glass => {
-                if self.wallpaper.is_some() {
+                let a = if self.wallpaper.is_some() {
                     if glass_on { (150.0 + glass_strength * 55.0) as u8 } else { 188 }
                 } else if glass_on {
                     (glass_strength * 130.0) as u8
                 } else {
                     255
-                }
+                };
+                (if glass_on { glass_tint } else { theme.bg }, a)
             }
-            DisplayMode::Solid => 255,
+            DisplayMode::Solid => (theme.bg, 255),
             DisplayMode::Translucent => {
-                if self.wallpaper.is_some() { 170 } else { (glass_strength * 110.0 + 90.0) as u8 }
+                let a = if self.wallpaper.is_some() { 170 } else { (glass_strength * 110.0 + 90.0) as u8 };
+                (if glass_on { glass_tint } else { theme.bg }, a)
             }
-            DisplayMode::Dark => 255,
-        };
-        let bg_color = if self.settings.display_mode == DisplayMode::Dark {
-            Color32::from_rgb(6, 6, 10)
-        } else {
-            theme.bg
+            DisplayMode::Dark => (Color32::from_rgb(6, 6, 10), 255),
         };
         p.rect_filled(screen, CornerRadius::same(0), alpha(bg_color, bg_alpha));
         p.circle_filled(

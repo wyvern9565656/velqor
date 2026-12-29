@@ -9,15 +9,17 @@ use crate::model::{AppSettings, AudioEffect};
 use crate::ui::{self, alpha, Icon, Theme, Weight};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-const PRESETS: [(&str, [f32; BAND_COUNT]); 7] = [
+const PRESETS: [(&str, [f32; BAND_COUNT]); 6] = [
     ("Plano", [0.0; BAND_COUNT]),
-    ("Bass Boost", [9.0, 8.0, 6.0, 3.0, 0.0, -2.0, -3.0, -2.0, 0.0, 1.0]),
     ("Graves", [7.0, 6.0, 4.5, 2.0, 0.0, -1.0, -1.5, -1.0, 0.0, 1.0]),
     ("Rock", [5.0, 3.5, 1.5, -0.5, -1.5, 0.5, 3.0, 4.0, 4.5, 4.0]),
     ("Pop", [-1.5, 0.5, 3.0, 4.5, 3.5, 0.5, -1.0, -1.5, -1.0, -0.5]),
     ("Voz", [-3.0, -2.0, 0.0, 2.5, 4.0, 4.5, 3.0, 1.0, -1.0, -2.0]),
     ("Eletrônico", [6.0, 5.0, 2.0, 0.5, -1.0, 1.5, 3.0, 4.0, 5.0, 4.5]),
 ];
+
+/// Curva dedicada do efeito Bass Boost (mais agressiva que um preset comum).
+pub(crate) const BASS_BOOST_GAINS: [f32; BAND_COUNT] = [11.0, 9.0, 7.0, 4.0, 1.0, -2.0, -3.0, -2.0, 0.0, 2.0];
 
 pub(crate) fn draw_tab(
     ui: &mut Ui,
@@ -226,11 +228,11 @@ pub(crate) fn draw_tab(
         bx += w + 6.0;
     }
 
-    // Efeito especial de reprodução (nenhum, bass boost, slowed, reverb, slowed + reverb).
+    // ================= Efeitos de reprodução =================
     let ey = py + 34.0;
     let effect_row = Rect::from_min_size(
         Pos2::new(body.left(), ey),
-        Vec2::new(body.width(), 46.0),
+        Vec2::new(body.width(), 66.0),
     );
     p.rect(
         effect_row,
@@ -241,8 +243,8 @@ pub(crate) fn draw_tab(
     );
     ui::icon(
         p,
-        Pos2::new(effect_row.left() + 22.0, effect_row.center().y),
-        14.0,
+        Pos2::new(effect_row.left() + 22.0, effect_row.top() + 16.0),
+        16.0,
         Icon::Visualizer,
         if settings.audio_effect != AudioEffect::None {
             theme.accent
@@ -253,7 +255,7 @@ pub(crate) fn draw_tab(
     );
     ui::text(
         p,
-        Pos2::new(effect_row.left() + 42.0, effect_row.top() + 9.0),
+        Pos2::new(effect_row.left() + 46.0, effect_row.top() + 10.0),
         tr("Efeito de reprodução"),
         10.5,
         Weight::Medium,
@@ -261,7 +263,7 @@ pub(crate) fn draw_tab(
     );
     ui::text(
         p,
-        Pos2::new(effect_row.left() + 42.0, effect_row.top() + 25.0),
+        Pos2::new(effect_row.left() + 46.0, effect_row.top() + 28.0),
         tr("Grave reforçado, desacelerado, reverb ou ambos"),
         9.0,
         Weight::Regular,
@@ -274,16 +276,20 @@ pub(crate) fn draw_tab(
         (AudioEffect::Reverb, tr("Reverb")),
         (AudioEffect::SlowedReverb, tr("Slowed + Reverb")),
     ];
-    let mut ex = effect_row.right() - 10.0;
-    for (effect, label) in effect_options.iter().rev() {
+    let mut ex = effect_row.right() - 14.0;
+    let btn_w = 96.0;
+    let btn_h = 34.0;
+    let btn_y = effect_row.center().y - btn_h / 2.0;
+    for (effect, label) in effect_options {
         let label_w = p
             .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
             .size()
             .x
-            + 22.0;
-        ex -= label_w;
-        let r = Rect::from_min_size(Pos2::new(ex, effect_row.center().y - 11.0), Vec2::new(label_w, 22.0));
-        let active = settings.audio_effect == *effect;
+            + 14.0;
+        let w = label_w.max(btn_w);
+        ex -= w + 8.0;
+        let r = Rect::from_min_size(Pos2::new(ex, btn_y), Vec2::new(w, btn_h));
+        let active = settings.audio_effect == effect;
         let hovered = ui
             .interact(
                 r,
@@ -294,7 +300,7 @@ pub(crate) fn draw_tab(
             .hovered();
         p.rect(
             r,
-            CornerRadius::same(6),
+            CornerRadius::same(8),
             if active {
                 alpha(theme.accent, 40)
             } else if hovered {
@@ -304,7 +310,7 @@ pub(crate) fn draw_tab(
             },
             Stroke::new(
                 1.0,
-                if active { alpha(theme.accent, 160) } else { theme.border_soft },
+                if active { alpha(theme.accent, 180) } else { theme.border_soft },
             ),
             StrokeKind::Inside,
         );
@@ -312,20 +318,20 @@ pub(crate) fn draw_tab(
             p,
             r.center(),
             label,
-            9.0,
+            9.5,
             Weight::Medium,
             if active { theme.accent } else { theme.text_dim },
         );
         if hovered && ui.input(|i| i.pointer.any_click()) {
-            if settings.audio_effect != *effect {
-                settings.audio_effect = *effect;
+            if settings.audio_effect != effect {
+                settings.audio_effect = effect;
                 changed = true;
             }
         }
     }
 
-    // Normalização de volume.
-    let ny = py + 34.0;
+    // ================= Normalização de volume =================
+    let ny = ey + 86.0;
     let normal = Rect::from_min_size(
         Pos2::new(body.left(), ny),
         Vec2::new(body.width(), 46.0),
