@@ -24,13 +24,21 @@ impl VelqorApp {
             ));
             return;
         }
-        let output = crate::storage::config_dir().join("youtube-login-cookies.txt");
+        // O arquivo de cookies é só uma passagem de mão entre o helper de login e o
+        // app: vai numa pasta privada (0700), é gravado com 0600 e apagado assim que
+        // lido. Sobras de versões antigas (na pasta de config) também somem.
+        let login_dir = crate::ytmusic::data_dir().join("login");
+        let _ = std::fs::create_dir_all(&login_dir);
+        crate::storage::secure_dir(&login_dir);
+        let output = login_dir.join("youtube-login-cookies.txt");
         let _ = std::fs::remove_file(&output);
+        let _ = std::fs::remove_file(crate::storage::config_dir().join("youtube-login-cookies.txt"));
         let data_dir = dirs::data_dir()
             .unwrap_or_else(|| std::path::PathBuf::from("."))
             .join("velqor")
             .join("webview");
         let _ = std::fs::create_dir_all(&data_dir);
+        crate::storage::secure_dir(&data_dir);
         let tx = self.login_tx.clone();
         let output_clone = output.clone();
         self.login_pending = true;
@@ -52,13 +60,17 @@ impl VelqorApp {
                 if !status.success() && !output_clone.exists() {
                     return Err(tr("Login do Google cancelado ou falhou.").into());
                 }
-                let cookies = std::fs::read_to_string(&output_clone)
+                let read = std::fs::read_to_string(&output_clone);
+                // Lido (ou não): o arquivo com os cookies não fica no disco.
+                let _ = std::fs::remove_file(&output_clone);
+                let cookies = read
                     .map_err(|_| tr("Nenhum cookie foi capturado do login do Google.").to_string())?;
                 if cookies.trim().is_empty() {
                     return Err(tr("Nenhum cookie foi capturado do login do Google.").into());
                 }
                 Ok(cookies)
             })();
+            let _ = std::fs::remove_file(&output_clone);
             let _ = tx.send(result);
         });
     }
@@ -98,6 +110,12 @@ impl VelqorApp {
                     self.yt_connected = Some(ok);
                     if ok && self.page != Page::Local {
                         self.load_page(self.page);
+                    }
+                    // A conta é a dona das curtidas: busca já na abertura, senão o
+                    // Início (e o coração do player) só veriam curtidas depois que a
+                    // página Curtidas fosse aberta.
+                    if ok && self.page != Page::Liked {
+                        self.yt.send(YtCommand::LoadLiked);
                     }
                     // Curtidas que a versão antiga guardou só no app: manda uma vez
                     // para a conta, que passa a ser a dona delas.

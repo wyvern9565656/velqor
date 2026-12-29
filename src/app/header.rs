@@ -119,10 +119,11 @@ impl VelqorApp {
             Vec2::new(edit_rect.width(), row_h + 2.0),
         );
         if self.search.is_empty() {
-            let hint = if self.page == Page::Local {
-                tr("Buscar local · Enter busca no YouTube Music")
-            } else {
-                tr("Buscar músicas, artistas, álbuns, playlists")
+            let hint = match self.page {
+                Page::Liked => tr("Pesquisar nas suas Curtidas"),
+                Page::Offline => tr("Pesquisar no Offline"),
+                Page::Local => tr("Buscar local · Enter busca no YouTube Music"),
+                _ => tr("Buscar músicas, artistas, álbuns, playlists"),
             };
             text(
                 ui.painter(),

@@ -1,4 +1,4 @@
-use crate::dsp::{EqParams, EqSource};
+use crate::dsp::{EqParams, EqSource, ReverbParams, ReverbSource};
 use rodio::source::SeekError;
 use rodio::{OutputStream, Sink, Source};
 use rustfft::num_complex::Complex;
@@ -247,6 +247,8 @@ pub struct AudioPlayer {
     streaming: bool,
     stream_final: Option<PathBuf>,
     eq: Arc<Mutex<EqParams>>,
+    /// Parâmetros de reverb (reverb / slowed + reverb).
+    reverb: Arc<Mutex<ReverbParams>>,
     /// Há uma faixa carregada no sink (falso logo após `unload`).
     loaded: bool,
     /// Duração informada pelo decoder da faixa carregada, quando ele sabe.
@@ -266,6 +268,7 @@ impl AudioPlayer {
             streaming: false,
             stream_final: None,
             eq: Arc::new(Mutex::new(EqParams::new())),
+            reverb: Arc::new(Mutex::new(ReverbParams::default())),
             loaded: false,
             decoded_duration: None,
         })
@@ -322,6 +325,7 @@ impl AudioPlayer {
             .filter(|d| *d > 1.0);
         let source = source.convert_samples::<f32>();
         let source = EqSource::new(source, Arc::clone(&self.eq));
+        let source = self.with_reverb(source);
         self.sink
             .append(TapSource::new(source, Arc::clone(&self.analyzer)));
         self.sink.pause();
@@ -361,6 +365,7 @@ impl AudioPlayer {
         };
         let source = source.convert_samples::<f32>();
         let source = EqSource::new(source, Arc::clone(&self.eq));
+        let source = self.with_reverb(source);
         self.sink
             .append(TapSource::new(source, Arc::clone(&self.analyzer)));
         self.sink.pause();
@@ -368,6 +373,18 @@ impl AudioPlayer {
         self.stream_final = Some(final_path.to_path_buf());
         self.loaded = true;
         true
+    }
+
+    /// Envolve a fonte com `ReverbSource` quando o efeito de reverb está ativo.
+    /// Usa `Box<dyn Source + Send>` porque o tipo muda com ou sem reverb.
+    fn with_reverb<S: Source<Item = f32> + Send + 'static>(&self, source: S) -> Box<dyn Source<Item = f32> + Send> {
+        let params: Box<dyn Source<Item = f32> + Send> = match self.reverb.lock() {
+            Ok(p) if p.enabled => {
+                Box::new(ReverbSource::new(source, Arc::clone(&self.reverb)))
+            }
+            _ => Box::new(source),
+        };
+        params
     }
 
     pub fn play(&self) {
@@ -416,6 +433,20 @@ impl AudioPlayer {
 
     pub fn set_speed(&self, v: f32) {
         self.sink.set_speed(v);
+    }
+
+    /// Atualiza os parâmetros de reverb em tempo real.
+    pub fn set_reverb(&self, enabled: bool, room_size: f32, damp: f32, mix: f32, wet_level: f32) {
+        if let Ok(mut r) = self.reverb.lock() {
+            *r = ReverbParams {
+                enabled,
+                room_size,
+                damp,
+                mix,
+                wet_level,
+                version: r.version.wrapping_add(1),
+            };
+        }
     }
 
     /// Real FFT spectrum, log-spaced from 45 Hz to 16 kHz.

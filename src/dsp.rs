@@ -237,3 +237,187 @@ where
         result
     }
 }
+
+// ---------------------------------------------------------------------
+// Reverb simples: linhas de atraso (comb filters) por canal com feedback
+// e mistura seco/úmido. Usado pelo efeito "reverb" e "slowed + reverb".
+// ---------------------------------------------------------------------
+
+/// Parâmetros do reverb. `mix` é a proporção do sinal úmido (0..1).
+#[derive(Clone, Copy, Debug)]
+pub struct ReverbParams {
+    pub enabled: bool,
+    /// Tamanho da "sala": maior = atraso mais longo (ms).
+    pub room_size: f32,
+    /// Amortecimento das reflexões (0..1, mais alto = mais curto).
+    pub damp: f32,
+    /// Proporção do sinal com reverb misturado ao original (0..1).
+    pub mix: f32,
+    /// Ganho do sinal úmido.
+    pub wet_level: f32,
+    /// Sobe a cada mudança, para o filtro recalcular coeficientes.
+    pub version: u64,
+}
+
+impl Default for ReverbParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            room_size: 120.0,
+            damp: 0.5,
+            mix: 0.0,
+            wet_level: 0.6,
+            version: 1,
+        }
+    }
+}
+
+impl ReverbParams {
+    pub fn preset_light() -> Self {
+        Self {
+            enabled: true,
+            room_size: 120.0,
+            damp: 0.5,
+            mix: 0.35,
+            wet_level: 0.6,
+            version: 1,
+        }
+    }
+    pub fn preset_heavy() -> Self {
+        Self {
+            enabled: true,
+            room_size: 260.0,
+            damp: 0.35,
+            mix: 0.55,
+            wet_level: 0.8,
+            version: 1,
+        }
+    }
+}
+
+/// Fonte que envolve outra fonte e adiciona reverberação simples.
+/// Cada canal tem seu próprio buffer de atraso com feedback.
+pub struct ReverbSource<S> {
+    inner: S,
+    params: Arc<Mutex<ReverbParams>>,
+    buffers: Vec<Vec<f32>>,
+    write_pos: usize,
+    version: u64,
+    rate: u32,
+    channels: usize,
+}
+
+impl<S: Source<Item = f32>> ReverbSource<S> {
+    pub fn new(inner: S, params: Arc<Mutex<ReverbParams>>) -> Self {
+        let channels = inner.channels().max(1) as usize;
+        Self {
+            inner,
+            params,
+            buffers: vec![vec![0.0; 0]; channels],
+            write_pos: 0,
+            version: 0,
+            rate: 0,
+            channels,
+        }
+    }
+
+    fn ensure_buffers(&mut self, rate: u32) {
+        if self.rate == rate && self.buffers.iter().all(|b| !b.is_empty()) {
+            return;
+        }
+        self.rate = rate;
+        // Atraso de até ~300 ms, baseado no room_size dos parâmetros.
+        let max_delay_ms = 300.0;
+        let delay_samples = (rate as f32 * max_delay_ms / 1000.0) as usize;
+        self.buffers = vec![vec![0.0; delay_samples.max(1)]; self.channels];
+        self.write_pos = 0;
+    }
+}
+
+impl<S> Iterator for ReverbSource<S>
+where
+    S: Source<Item = f32>,
+{
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let sample = self.inner.next()?;
+        let rate = self.inner.sample_rate().max(1);
+        let channels = self.inner.channels().max(1) as usize;
+
+        let (enabled, room_size, damp, mix, wet_level, version) =
+            match self.params.lock() {
+                Ok(p) => (
+                    p.enabled,
+                    p.room_size,
+                    p.damp,
+                    p.mix,
+                    p.wet_level,
+                    p.version,
+                ),
+                Err(_) => (false, 120.0, 0.5, 0.0, 0.6, self.version),
+            };
+
+        if version != self.version || self.rate != rate {
+            self.version = version;
+            self.ensure_buffers(rate);
+        }
+
+        if !enabled || self.buffers.is_empty() {
+            return Some(sample);
+        }
+
+        let channel = self.write_pos % channels;
+        let delay_ms = room_size.clamp(40.0, 300.0);
+        let delay_samples = ((rate as f32 * delay_ms / 1000.0) as usize).max(1);
+        let buf_len = self.buffers[channel].len();
+        let read_pos = (self.write_pos + buf_len - delay_samples.min(buf_len)) % buf_len;
+
+        let delayed = self.buffers[channel][read_pos];
+        // Feedback amortecido.
+        let feedback = delayed * (1.0 - damp) * 0.6;
+        self.buffers[channel][self.write_pos % buf_len] = sample + feedback;
+
+        let wet = delayed * wet_level;
+        let out = sample * (1.0 - mix) + wet * mix;
+
+        self.write_pos = self.write_pos.wrapping_add(1);
+        Some(out.clamp(-1.0, 1.0))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl<S> Source for ReverbSource<S>
+where
+    S: Source<Item = f32>,
+{
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        let result = self.inner.try_seek(pos);
+        if result.is_ok() {
+            for buf in &mut self.buffers {
+                buf.fill(0.0);
+            }
+            self.write_pos = 0;
+        }
+        result
+    }
+}

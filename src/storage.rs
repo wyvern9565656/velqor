@@ -9,7 +9,41 @@ pub fn config_dir() -> PathBuf {
     let mut p = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     p.push("velqor");
     let _ = fs::create_dir_all(&p);
+    secure_dir(&p);
     p
+}
+
+/// Deixa a pasta acessível só ao dono (0700). Sem efeito fora de Unix.
+pub(crate) fn secure_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+    }
+    let _ = path;
+}
+
+/// Grava o arquivo já criado com permissão 0600 (só o dono lê), sem janela em que
+/// ele exista legível por outros usuários. Para qualquer coisa sensível (cookies).
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        // Arquivo que já existia mantém o modo antigo: força 0600.
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        file.write_all(data)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, data)
+    }
 }
 
 /// Quantas versões antigas de cada arquivo ficam guardadas (`*.bak1`..`*.bak3`).
@@ -230,5 +264,38 @@ mod tests {
     fn arquivo_ausente_sem_backup_da_none() {
         let path = temp_dir("ausente").join("nada.json");
         assert_eq!(read_json::<Vec<u32>>(&path), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gravacao_privada_fica_so_para_o_dono() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("privado");
+        let path = dir.join("cookies.txt");
+        write_private(&path, b"SID=segredo").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"SID=segredo");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gravacao_privada_aperta_arquivo_que_ja_existia() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("privado-existente");
+        let path = dir.join("cookies.txt");
+        fs::write(&path, "velho").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"novo").unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&path).unwrap(), b"novo");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pasta_segura_fica_0700() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("pasta-segura");
+        secure_dir(&dir);
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
     }
 }

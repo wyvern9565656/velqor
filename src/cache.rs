@@ -64,6 +64,19 @@ pub fn audio_dir() -> PathBuf {
 }
 
 /// Arquivos de áudio completos do cache (ignora downloads em andamento).
+/// Ordem em que os arquivos do cache seriam removidos: do menos usado para o mais
+/// usado (o que não está no índice conta como o mais antigo), sem os protegidos
+/// (faixa tocando / acabada de baixar). Pura: não toca o disco.
+fn eviction_order<K: Ord>(
+    mut files: Vec<(PathBuf, u64)>,
+    last_used: impl Fn(&Path) -> K,
+    is_protected: impl Fn(&Path) -> bool,
+) -> Vec<(PathBuf, u64)> {
+    files.retain(|(p, _)| !is_protected(p));
+    files.sort_by_key(|(p, _)| last_used(p));
+    files
+}
+
 fn audio_files() -> Vec<(PathBuf, u64)> {
     let Ok(rd) = std::fs::read_dir(audio_dir()) else {
         return Vec::new();
@@ -193,7 +206,7 @@ impl VelqorApp {
         self.cache_index.entries.retain(|e| e.track.path.exists());
         let mut dirty = before != self.cache_index.entries.len();
 
-        let mut files = audio_files();
+        let files = audio_files();
         let mut total: u64 = files.iter().map(|(_, s)| *s).sum();
         if total > limit {
             let current = self.cache_current_path();
@@ -210,13 +223,9 @@ impl VelqorApp {
                     .unwrap_or(0)
             };
             if self.settings.cache_evict_old {
-                files.sort_by_key(|(p, _)| last_used(p));
-                for (path, size) in files {
+                for (path, size) in eviction_order(files, last_used, is_protected) {
                     if total <= limit {
                         break;
-                    }
-                    if is_protected(&path) {
-                        continue;
                     }
                     if std::fs::remove_file(&path).is_ok() {
                         total = total.saturating_sub(size);
@@ -481,4 +490,41 @@ fn draw_switch(p: &egui::Painter, switch: Rect, on: bool, accent: Color32, theme
         7.0,
         if on { Color32::WHITE } else { theme.text_faint },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(name: &str, size: u64) -> (PathBuf, u64) {
+        (PathBuf::from(name), size)
+    }
+
+    #[test]
+    fn remove_primeiro_o_menos_usado() {
+        let files = vec![f("novo.m4a", 10), f("velho.m4a", 10), f("meio.m4a", 10)];
+        let used = |p: &Path| match p.to_str().unwrap() {
+            "velho.m4a" => 100u64,
+            "meio.m4a" => 200,
+            _ => 300,
+        };
+        let order = eviction_order(files, used, |_| false);
+        let names: Vec<_> = order.iter().map(|(p, _)| p.to_str().unwrap()).collect();
+        assert_eq!(names, ["velho.m4a", "meio.m4a", "novo.m4a"]);
+    }
+
+    #[test]
+    fn arquivo_fora_do_indice_e_o_primeiro_a_sair() {
+        let files = vec![f("indexado.m4a", 5), f("orfao.m4a", 5)];
+        let used = |p: &Path| if p.to_str() == Some("indexado.m4a") { 50u64 } else { 0 };
+        let order = eviction_order(files, used, |_| false);
+        assert_eq!(order[0].0, PathBuf::from("orfao.m4a"));
+    }
+
+    #[test]
+    fn faixa_protegida_nunca_e_candidata() {
+        let files = vec![f("tocando.m4a", 99), f("outra.m4a", 1)];
+        let order = eviction_order(files, |_| 0u64, |p| p.to_str() == Some("tocando.m4a"));
+        assert_eq!(order, vec![f("outra.m4a", 1)]);
+    }
 }

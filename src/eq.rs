@@ -5,12 +5,13 @@
 
 use crate::i18n::tr;
 use crate::dsp::{BAND_COUNT, BAND_LABELS};
-use crate::model::AppSettings;
-use crate::ui::{self, Icon, Theme, Weight};
+use crate::model::{AppSettings, AudioEffect};
+use crate::ui::{self, alpha, Icon, Theme, Weight};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-const PRESETS: [(&str, [f32; BAND_COUNT]); 6] = [
+const PRESETS: [(&str, [f32; BAND_COUNT]); 7] = [
     ("Plano", [0.0; BAND_COUNT]),
+    ("Bass Boost", [9.0, 8.0, 6.0, 3.0, 0.0, -2.0, -3.0, -2.0, 0.0, 1.0]),
     ("Graves", [7.0, 6.0, 4.5, 2.0, 0.0, -1.0, -1.5, -1.0, 0.0, 1.0]),
     ("Rock", [5.0, 3.5, 1.5, -0.5, -1.5, 0.5, 3.0, 4.0, 4.5, 4.0]),
     ("Pop", [-1.5, 0.5, 3.0, 4.5, 3.5, 0.5, -1.0, -1.5, -1.0, -0.5]),
@@ -223,6 +224,104 @@ pub(crate) fn draw_tab(
             changed = true;
         }
         bx += w + 6.0;
+    }
+
+    // Efeito especial de reprodução (nenhum, bass boost, slowed, reverb, slowed + reverb).
+    let ey = py + 34.0;
+    let effect_row = Rect::from_min_size(
+        Pos2::new(body.left(), ey),
+        Vec2::new(body.width(), 46.0),
+    );
+    p.rect(
+        effect_row,
+        CornerRadius::same(8),
+        theme.panel_hi,
+        Stroke::new(1.0, theme.border_soft),
+        StrokeKind::Inside,
+    );
+    ui::icon(
+        p,
+        Pos2::new(effect_row.left() + 22.0, effect_row.center().y),
+        14.0,
+        Icon::Visualizer,
+        if settings.audio_effect != AudioEffect::None {
+            theme.accent
+        } else {
+            theme.text_dim
+        },
+        1.6,
+    );
+    ui::text(
+        p,
+        Pos2::new(effect_row.left() + 42.0, effect_row.top() + 9.0),
+        tr("Efeito de reprodução"),
+        10.5,
+        Weight::Medium,
+        theme.text,
+    );
+    ui::text(
+        p,
+        Pos2::new(effect_row.left() + 42.0, effect_row.top() + 25.0),
+        tr("Grave reforçado, desacelerado, reverb ou ambos"),
+        9.0,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    let effect_options = [
+        (AudioEffect::None, tr("Nenhum")),
+        (AudioEffect::BassBoost, tr("Bass Boost")),
+        (AudioEffect::Slowed, tr("Slowed")),
+        (AudioEffect::Reverb, tr("Reverb")),
+        (AudioEffect::SlowedReverb, tr("Slowed + Reverb")),
+    ];
+    let mut ex = effect_row.right() - 10.0;
+    for (effect, label) in effect_options.iter().rev() {
+        let label_w = p
+            .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
+            .size()
+            .x
+            + 22.0;
+        ex -= label_w;
+        let r = Rect::from_min_size(Pos2::new(ex, effect_row.center().y - 11.0), Vec2::new(label_w, 22.0));
+        let active = settings.audio_effect == *effect;
+        let hovered = ui
+            .interact(
+                r,
+                ui.scope_id().with(("audio-effect", format!("{:?}", effect))),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .hovered();
+        p.rect(
+            r,
+            CornerRadius::same(6),
+            if active {
+                alpha(theme.accent, 40)
+            } else if hovered {
+                Color32::from_white_alpha(10)
+            } else {
+                theme.panel_hi
+            },
+            Stroke::new(
+                1.0,
+                if active { alpha(theme.accent, 160) } else { theme.border_soft },
+            ),
+            StrokeKind::Inside,
+        );
+        ui::text_center(
+            p,
+            r.center(),
+            label,
+            9.0,
+            Weight::Medium,
+            if active { theme.accent } else { theme.text_dim },
+        );
+        if hovered && ui.input(|i| i.pointer.any_click()) {
+            if settings.audio_effect != *effect {
+                settings.audio_effect = *effect;
+                changed = true;
+            }
+        }
     }
 
     // Normalização de volume.

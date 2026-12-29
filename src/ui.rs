@@ -361,6 +361,10 @@ pub enum Icon {
     HeartFilled,
     More,
     Globe,
+    /// Barras de som (visualizador de áudio).
+    Visualizer,
+    /// Logo do Discord (o "Clyde").
+    Discord,
 }
 
 /// Contorno fechado do coração, centrado em `c`; `w` é a largura do desenho.
@@ -566,6 +570,46 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
                 })
                 .collect();
             p.add(Shape::closed_line(meridian, st));
+        }
+        Icon::Visualizer => {
+            // Barras de alturas diferentes, centradas: um "pico" de som.
+            for (i, half) in [0.12f32, 0.26, 0.38, 0.22, 0.10].iter().enumerate() {
+                let x = c.x + (i as f32 - 2.0) * s * 0.17;
+                line(vec![
+                    Pos2::new(x, c.y - s * half),
+                    Pos2::new(x, c.y + s * half),
+                ]);
+            }
+        }
+        Icon::Discord => {
+            // Contorno do Clyde (com as "pontas" de cima e de baixo) suavizado,
+            // mais os dois olhos.
+            let base: [(f32, f32); 17] = [
+                (-0.36, -0.27), (-0.20, -0.31), (-0.11, -0.27), (-0.04, -0.29),
+                (0.04, -0.29), (0.11, -0.27), (0.20, -0.31), (0.36, -0.27),
+                (0.46, -0.02), (0.46, 0.16), (0.30, 0.28), (0.14, 0.21),
+                (0.0, 0.19), (-0.14, 0.21), (-0.30, 0.28), (-0.46, 0.16),
+                (-0.46, -0.02),
+            ];
+            let mut pts: Vec<Pos2> = base
+                .iter()
+                .map(|(x, y)| c + Vec2::new(x * s, y * s))
+                .collect();
+            for _ in 0..2 {
+                let n = pts.len();
+                let mut out = Vec::with_capacity(n * 2);
+                for i in 0..n {
+                    let a = pts[i];
+                    let b = pts[(i + 1) % n];
+                    out.push(a + (b - a) * 0.25);
+                    out.push(a + (b - a) * 0.75);
+                }
+                pts = out;
+            }
+            p.add(Shape::closed_line(pts, st));
+            for dx in [-0.15f32, 0.15] {
+                p.circle_filled(c + Vec2::new(s * dx, s * 0.0), s * 0.07, color);
+            }
         }
         Icon::More => {
             // Três bolinhas na horizontal.

@@ -80,56 +80,54 @@ impl VelqorApp {
         }
         self.sync_discord();
 
-        // Visualizador: com a janela de ajustes aberta vale o rascunho, para a
-        // pré-visualização acompanhar o que está sendo escolhido.
+        // Visualizador. O app usa só o que está SALVO; o rascunho da janela de ajustes
+        // só alimenta a pré-visualização (`wave_preview`), nada muda no player antes
+        // de "Salvar".
         let (viz_on, viz_style, viz_fps) = self.visualizer_config();
-        if viz_on {
-            let playing = self.playback.playing;
-            // Suavização independente da taxa de quadros (calibrada para 60 fps),
-            // senão limitar o FPS deixaria as barras mais "lentas".
-            let smooth = |per_frame: f64| (1.0 - (1.0 - per_frame).powf(dt * 60.0)) as f32;
-            match viz_style {
-                crate::model::VisualizerStyle::Bars => {
-                    let live = if playing {
-                        self.audio
-                            .as_mut()
-                            .map(|a| a.spectrum(self.spectrum.len()))
-                            .unwrap_or_else(|| vec![0.0; self.spectrum.len()])
-                    } else {
-                        vec![0.0; self.spectrum.len()]
-                    };
-                    let k = smooth(if playing { 0.45 } else { 0.16 });
-                    for (index, band) in self.spectrum.iter_mut().enumerate() {
-                        let target = live.get(index).copied().unwrap_or(0.0);
-                        *band += (target - *band) * k;
-                    }
-                }
-                crate::model::VisualizerStyle::Wave => {
-                    let live = if playing {
-                        self.audio
-                            .as_ref()
-                            .map(|a| a.waveform(self.wave.len()))
-                            .unwrap_or_else(|| vec![0.0; self.wave.len()])
-                    } else {
-                        vec![0.0; self.wave.len()]
-                    };
-                    // Alisa o contorno (2 passadas de [1 2 1]/4) para a linha ficar
-                    // com ondulações arredondadas, sem dentes.
-                    let mut live = live;
-                    if live.len() >= 3 {
-                        for _ in 0..2 {
-                            let src = live.clone();
-                            for i in 1..src.len() - 1 {
-                                live[i] = (src[i - 1] + 2.0 * src[i] + src[i + 1]) * 0.25;
-                            }
-                        }
-                    }
-                    let k = smooth(if playing { 0.55 } else { 0.16 });
-                    for (index, point) in self.wave.iter_mut().enumerate() {
-                        let target = live.get(index).copied().unwrap_or(0.0);
-                        *point += (target - *point) * k;
-                    }
-                }
+        let wave_smooth = self.settings.visualizer_smooth;
+        let preview = if self.settings_open && self.draft.visualizer_enabled {
+            Some((self.draft.visualizer_style, self.draft.visualizer_smooth))
+        } else {
+            None
+        };
+        use crate::model::VisualizerStyle as Viz;
+        let need_bars = (viz_on && viz_style == Viz::Bars)
+            || matches!(preview, Some((Viz::Bars, _)));
+        let need_wave = (viz_on && viz_style == Viz::Wave)
+            || matches!(preview, Some((Viz::Wave, _)));
+        let playing = self.playback.playing;
+        // Suavização independente da taxa de quadros (calibrada para 60 fps),
+        // senão limitar o FPS deixaria as barras mais "lentas".
+        let smooth = |per_frame: f64| (1.0 - (1.0 - per_frame).powf(dt * 60.0)) as f32;
+        if need_bars {
+            let live = if playing {
+                self.audio
+                    .as_mut()
+                    .map(|a| a.spectrum(self.spectrum.len()))
+                    .unwrap_or_else(|| vec![0.0; self.spectrum.len()])
+            } else {
+                vec![0.0; self.spectrum.len()]
+            };
+            let k = smooth(if playing { 0.45 } else { 0.16 });
+            for (index, band) in self.spectrum.iter_mut().enumerate() {
+                let target = live.get(index).copied().unwrap_or(0.0);
+                *band += (target - *band) * k;
+            }
+        }
+        if need_wave {
+            let raw = if playing {
+                self.audio
+                    .as_ref()
+                    .map(|a| a.waveform(self.wave.len()))
+                    .unwrap_or_else(|| vec![0.0; self.wave.len()])
+            } else {
+                vec![0.0; self.wave.len()]
+            };
+            if viz_on && viz_style == Viz::Wave {
+                advance_wave(&mut self.wave, &raw, wave_smooth, playing, smooth);
+            }
+            if let Some((Viz::Wave, preview_smooth)) = preview {
+                advance_wave(&mut self.wave_preview, &raw, preview_smooth, playing, smooth);
             }
         }
 
@@ -223,5 +221,34 @@ impl VelqorApp {
         } else {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
+}
+
+/// Avança uma forma de onda em direção a `raw`. Com `smooth` alisa o contorno
+/// (2 passadas de [1 2 1]/4) e também no tempo; sem ele a onda vai crua.
+fn advance_wave(
+    buf: &mut [f32],
+    raw: &[f32],
+    smooth_on: bool,
+    playing: bool,
+    smooth: impl Fn(f64) -> f32,
+) {
+    let mut live = raw.to_vec();
+    if smooth_on && live.len() >= 3 {
+        for _ in 0..2 {
+            let src = live.clone();
+            for i in 1..src.len() - 1 {
+                live[i] = (src[i - 1] + 2.0 * src[i] + src[i + 1]) * 0.25;
+            }
+        }
+    }
+    let k = if !smooth_on && playing {
+        1.0
+    } else {
+        smooth(if playing { 0.55 } else { 0.16 })
+    };
+    for (index, point) in buf.iter_mut().enumerate() {
+        let target = live.get(index).copied().unwrap_or(0.0);
+        *point += (target - *point) * k;
     }
 }

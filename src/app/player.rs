@@ -1,6 +1,7 @@
 //! Controle de reprodução: carregar, tocar, pausar, avançar, buscar posição.
 
 use crate::i18n::tr;
+use crate::model::AudioEffect;
 use super::*;
 
 impl VelqorApp {
@@ -100,10 +101,37 @@ impl VelqorApp {
         }
         self.loaded_track = Some(track.id.clone());
         self.cache_touch(&track);
+        // Inicializa o dispositivo de áudio só quando necessário (abertura rápida).
+        let audio_init = self.audio.is_none();
+        if audio_init {
+            if let Some(a) = AudioPlayer::new() {
+                a.volume(self.volume);
+                a.set_eq(
+                    self.settings.eq_enabled,
+                    self.settings.eq_gains,
+                    self.settings.normalize,
+                );
+                self.audio = Some(a);
+            }
+        }
         if let Some(audio) = &mut self.audio {
             if audio.load(&track.path) {
                 audio.volume(self.volume);
-                audio.set_speed(self.settings.playback_speed);
+                // Efeito especial: slowed reduz a velocidade; reverb é ligado/desligado.
+                let (speed, reverb_on) = match self.settings.audio_effect {
+                    AudioEffect::None => (self.settings.playback_speed, false),
+                    AudioEffect::BassBoost => (self.settings.playback_speed, false),
+                    AudioEffect::Slowed => (0.8, false),
+                    AudioEffect::Reverb => (self.settings.playback_speed, true),
+                    AudioEffect::SlowedReverb => (0.8, true),
+                };
+                audio.set_speed(speed);
+                let rp = if reverb_on {
+                    crate::dsp::ReverbParams::preset_heavy()
+                } else {
+                    crate::dsp::ReverbParams::default()
+                };
+                audio.set_reverb(rp.enabled, rp.room_size, rp.damp, rp.mix, rp.wet_level);
                 if self.playback.playing {
                     audio.play();
                 } else {

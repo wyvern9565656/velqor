@@ -14,6 +14,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::watch;
 
+#[derive(Debug)]
 pub enum YtCommand {
     CheckAuth,
     Connect(String),
@@ -176,7 +177,10 @@ impl YtService {
                         return;
                     }
                 };
-                rt.block_on(async move {
+                // `LocalSet`: as consultas rodam em paralelo na mesma thread, sem exigir
+                // que o futuro de `handle` seja `Send`.
+                let local = tokio::task::LocalSet::new();
+                rt.block_on(local.run_until(async move {
                     cleanup_partials();
                     let storage = data_dir().join("rustypipe");
                     let _ = std::fs::create_dir_all(&storage);
@@ -195,6 +199,7 @@ impl YtService {
                     };
                     let (stream_tx, _) = watch::channel(0u64);
                     let mut stream_seq = 0u64;
+                    let latest = std::sync::Arc::new(Latest::default());
                     while let Some(cmd) = cmd_rx.recv().await {
                         match cmd {
                             YtCommand::Stream { video_id, path } => {
@@ -218,10 +223,41 @@ impl YtService {
                                 stream_seq += 1;
                                 let _ = stream_tx.send(stream_seq);
                             }
-                            other => handle(other, &rp, &events).await,
+                            other => match dispatch_of(&other) {
+                                // Login, curtidas, seguir...: uma por vez, na ordem em que chegaram.
+                                Dispatch::Serial => handle(other, &rp, &events).await,
+                                // Respostas que só valem enquanto forem as mais recentes.
+                                Dispatch::Latest(slot) => {
+                                    let gen = latest.begin(slot);
+                                    let rp = rp.clone();
+                                    let events = events.clone();
+                                    let latest = latest.clone();
+                                    tokio::task::spawn_local(async move {
+                                        // Os eventos ficam retidos até o fim; se outra
+                                        // consulta do mesmo tipo começou depois, esta
+                                        // resposta velha é descartada.
+                                        let (tx, rx) = channel::<YtEvent>();
+                                        handle(other, &rp, &tx).await;
+                                        if latest.is_current(slot, gen) {
+                                            for event in rx.try_iter() {
+                                                let _ = events.send(event);
+                                            }
+                                        }
+                                    });
+                                }
+                                // Respostas identificadas pelo próprio conteúdo (ex.: o texto
+                                // da busca): podem rodar soltas.
+                                Dispatch::Free => {
+                                    let rp = rp.clone();
+                                    let events = events.clone();
+                                    tokio::task::spawn_local(async move {
+                                        handle(other, &rp, &events).await;
+                                    });
+                                }
+                            },
                         }
                     }
-                });
+                }));
             });
         Self {
             tx: cmd_tx,
@@ -235,6 +271,59 @@ impl YtService {
 
     pub fn try_recv(&self) -> Option<YtEvent> {
         self.rx.try_recv().ok()
+    }
+}
+
+/// Como o serviço executa cada comando.
+#[derive(Debug, PartialEq, Eq)]
+enum Dispatch {
+    /// Um de cada vez, na ordem de chegada (autenticação e ações que alteram a conta).
+    Serial,
+    /// Em paralelo, mas só a resposta da consulta mais recente do mesmo `slot` vale.
+    Latest(usize),
+    /// Em paralelo, sem controle (a resposta já diz a que pedido se refere).
+    Free,
+}
+
+fn dispatch_of(cmd: &YtCommand) -> Dispatch {
+    match cmd {
+        YtCommand::Search(_) => Dispatch::Latest(0),
+        YtCommand::Artist(_) => Dispatch::Latest(1),
+        YtCommand::Album(_) => Dispatch::Latest(2),
+        YtCommand::Playlist(_) => Dispatch::Latest(3),
+        YtCommand::ArtistRadio(_) => Dispatch::Latest(4),
+        YtCommand::LoadHome => Dispatch::Latest(5),
+        YtCommand::LoadLiked => Dispatch::Latest(6),
+        YtCommand::LoadHistory => Dispatch::Latest(7),
+        YtCommand::Lyrics { .. } => Dispatch::Latest(8),
+        YtCommand::Comments { .. } => Dispatch::Latest(9),
+        YtCommand::Suggest(_)
+        | YtCommand::SuggestArtists(_)
+        | YtCommand::SuggestResults(_)
+        | YtCommand::ArtistImage(_)
+        | YtCommand::Durations(_)
+        | YtCommand::Cover { .. }
+        | YtCommand::SyncedLyrics { .. } => Dispatch::Free,
+        _ => Dispatch::Serial,
+    }
+}
+
+const LATEST_SLOTS: usize = 10;
+
+/// Contador por tipo de consulta: `begin` dá o número da nova consulta e
+/// `is_current` diz se ela ainda é a mais recente do seu tipo.
+#[derive(Default)]
+struct Latest {
+    gens: [std::sync::atomic::AtomicU64; LATEST_SLOTS],
+}
+
+impl Latest {
+    fn begin(&self, slot: usize) -> u64 {
+        self.gens[slot].fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    fn is_current(&self, slot: usize, gen: u64) -> bool {
+        self.gens[slot].load(std::sync::atomic::Ordering::SeqCst) == gen
     }
 }
 
@@ -1914,10 +2003,90 @@ fn cover_cache_path(id: &str) -> PathBuf {
 }
 
 fn secure_dir(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    crate::storage::secure_dir(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn so_a_consulta_mais_recente_vale() {
+        let latest = Latest::default();
+        let first = latest.begin(0);
+        let second = latest.begin(0);
+        assert!(!latest.is_current(0, first), "a resposta velha deve ser descartada");
+        assert!(latest.is_current(0, second));
     }
-    let _ = path;
+
+    #[test]
+    fn tipos_de_consulta_nao_se_atrapalham() {
+        let latest = Latest::default();
+        let search = latest.begin(0);
+        let artist = latest.begin(1);
+        let _newer_artist = latest.begin(1);
+        assert!(latest.is_current(0, search), "outra busca de artista não invalida a busca");
+        assert!(!latest.is_current(1, artist));
+    }
+
+    #[test]
+    fn acoes_da_conta_continuam_em_serie() {
+        for cmd in [
+            YtCommand::CheckAuth,
+            YtCommand::Connect(String::new()),
+            YtCommand::Disconnect,
+            YtCommand::Rate { video_id: "x".into(), liked: true },
+            YtCommand::SaveCollection { playlist_id: "p".into(), saved: true },
+            YtCommand::FollowArtist { channel_id: "c".into(), follow: true },
+        ] {
+            assert_eq!(dispatch_of(&cmd), Dispatch::Serial, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn consultas_de_leitura_rodam_em_paralelo() {
+        assert_eq!(dispatch_of(&YtCommand::Search("a".into())), Dispatch::Latest(0));
+        assert_eq!(dispatch_of(&YtCommand::LoadHome), Dispatch::Latest(5));
+        assert_eq!(dispatch_of(&YtCommand::Durations(vec![])), Dispatch::Free);
+        // Todo slot cabe no contador.
+        for cmd in [
+            YtCommand::Search(String::new()),
+            YtCommand::Artist(String::new()),
+            YtCommand::Album(String::new()),
+            YtCommand::Playlist(String::new()),
+            YtCommand::ArtistRadio(String::new()),
+            YtCommand::LoadHome,
+            YtCommand::LoadLiked,
+            YtCommand::LoadHistory,
+            YtCommand::Lyrics { video_id: String::new() },
+            YtCommand::Comments { video_id: String::new() },
+        ] {
+            match dispatch_of(&cmd) {
+                Dispatch::Latest(slot) => assert!(slot < LATEST_SLOTS),
+                other => panic!("{cmd:?} deveria ser Latest, veio {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn cookies_vazios_sao_recusados() {
+        assert!(normalize_cookies("   ").is_err());
+    }
+
+    #[test]
+    fn cabecalho_cookie_vira_netscape() {
+        let out = normalize_cookies("Cookie: SID=abc; HSID=def").unwrap();
+        assert!(out.starts_with("# Netscape HTTP Cookie File"));
+        assert!(out.contains("\tSID\tabc"));
+        assert!(out.contains("\tHSID\tdef"));
+    }
+
+    #[test]
+    fn miniatura_quadrada_do_google_sobe_de_resolucao() {
+        assert_eq!(
+            hq_cover_url("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"),
+            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"
+        );
+        assert_eq!(hq_cover_url("https://exemplo.com/a.jpg"), "https://exemplo.com/a.jpg");
+    }
 }

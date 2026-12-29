@@ -374,4 +374,35 @@ pub(crate) static TABLE: &[(&str, &str, &str)] = &[
     ("Só vale com o Rich Presence ligado.", "Only applies while Rich Presence is on.", "Solo se aplica con Rich Presence activado."),
     ("Precisa do app do Discord aberto. Desligado, o Velqor não publica nada no seu perfil.", "Needs the Discord app open. When off, Velqor publishes nothing to your profile.", "Necesita la app de Discord abierta. Desactivado, Velqor no publica nada en tu perfil."),
     ("Velqor · Pausado", "Velqor · Paused", "Velqor · En pausa"),
+    ("Suavizar onda", "Smooth waveform", "Suavizar onda"),
+
+    // --- Equalizador: efeitos ---
+    ("Bass Boost", "Bass Boost", "Bass Boost"),
+    ("Efeito de reprodução", "Playback effect", "Efecto de reproducción"),
+    ("Grave reforçado, desacelerado, reverb ou ambos", "Bass boost, slowed, reverb or both", "Grave reforzado, desacelerado, reverb o ambos"),
+    ("Nenhum", "None", "Ninguno"),
+    ("Slowed", "Slowed", "Slowed"),
+    ("Reverb", "Reverb", "Reverb"),
+    ("Slowed + Reverb", "Slowed + Reverb", "Slowed + Reverb"),
+
+    // --- Busca contextual ---
+    ("Pesquisar nas suas Curtidas", "Search in your Likes", "Buscar en tus Me gusta"),
+    ("Pesquisar no Offline", "Search in Offline", "Buscar en Sin conexión"),
+    ("{} resultado(s) para “{}”", "{} result(s) for “{}”", "{} resultado(s) para “{}”"),
+
+    // --- Personalização (modelo) ---
+    ("Modo de exibição", "Display mode", "Modo de visualización"),
+    ("Vidro", "Glass", "Vidrio"),
+    ("Sólido", "Solid", "Sólido"),
+    ("Translúcido", "Translucent", "Translúcido"),
+    ("Escuro", "Dark", "Oscuro"),
+    ("Fonte da interface", "Interface font", "Fuente de la interfaz"),
+    ("Outfit", "Outfit", "Outfit"),
+    ("Sistema", "System", "Sistema"),
+    ("Mono", "Mono", "Mono"),
+    ("Qualidade do áudio", "Audio quality", "Calidad de audio"),
+    ("Baixa", "Low", "Baja"),
+    ("Média", "Medium", "Media"),
+    ("Alta", "High", "Alta"),
+    ("Afeta o consumo de banda do YouTube Music", "Affects YouTube Music bandwidth usage", "Afecta el uso de banda de YouTube Music"),
 ];

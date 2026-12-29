@@ -169,9 +169,16 @@ impl VelqorApp {
         self.suggest_albums.clear();
     }
 
+    /// Busca contextual: em Curtidas pesquisa só nas curtidas; em Offline
+    /// pesquisa só nas faixas baixadas; em qualquer outra página faz a busca
+    /// normal (biblioteca + YouTube Music).
     pub(super) fn submit_search(&mut self, query: String) {
         let query = query.trim().to_string();
         if query.is_empty() {
+            return;
+        }
+        if matches!(self.page, Page::Liked | Page::Offline) {
+            self.search_local_query(&query);
             return;
         }
         self.search = query.clone();
@@ -188,5 +195,42 @@ impl VelqorApp {
         self.yt_loading = true;
         self.search_started = Some(std::time::Instant::now());
         self.yt.send(YtCommand::Search(query));
+    }
+
+    /// Filtra a lista de faixas do contexto atual (Curtidas ou Offline) pelo
+    /// termo de busca, sem sair da página.
+    fn search_local_query(&mut self, query: &str) {
+        let q = query.to_lowercase();
+        let list: Vec<Track> = match self.page {
+            Page::Liked => self.liked_tracks.iter()
+                .filter(|t| {
+                    t.title.to_lowercase().contains(&q)
+                        || t.artist.to_lowercase().contains(&q)
+                        || t.album.to_lowercase().contains(&q)
+                })
+                .cloned()
+                .collect(),
+            Page::Offline => self.offline_tracks().iter()
+                .filter(|t| {
+                    t.title.to_lowercase().contains(&q)
+                        || t.artist.to_lowercase().contains(&q)
+                        || t.album.to_lowercase().contains(&q)
+                })
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        let n = list.len();
+        self.search = query.to_string();
+        self.tracks = list;
+        self.selected = 0;
+        self.close_suggestions();
+        self.set_status(crate::tr_fmt!(
+            "{} resultado(s) para “{}”",
+            "{} result(s) for “{}”",
+            "{} resultado(s) para “{}”",
+            n,
+            query
+        ));
     }
 }

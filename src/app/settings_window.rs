@@ -1,6 +1,7 @@
 //! Janela de ajustes: estrutura e abas Biblioteca/Áudio.
 
 use crate::i18n::tr;
+use crate::model::{AudioEffect, AudioQuality};
 use super::*;
 
 impl VelqorApp {
@@ -59,8 +60,8 @@ impl VelqorApp {
                     (Tab::Library, tr("Biblioteca"), Icon::Folder),
                     (Tab::Equalizer, tr("Equalizador"), Icon::Equalizer),
                     (Tab::Audio, tr("Áudio"), Icon::Volume),
-                    (Tab::Visualizer, tr("Visualizador"), Icon::Equalizer),
-                    (Tab::Discord, tr("Discord"), Icon::Music),
+                    (Tab::Visualizer, tr("Visualizador"), Icon::Visualizer),
+                    (Tab::Discord, tr("Discord"), Icon::Discord),
                     (Tab::Cache, tr("Cache"), Icon::Offline),
                     (Tab::Shortcuts, tr("Atalhos"), Icon::Keyboard),
                     (Tab::Language, tr("Idioma"), Icon::Globe),
@@ -215,6 +216,21 @@ impl VelqorApp {
                                     self.draft.eq_gains,
                                     self.draft.normalize,
                                 );
+                                // Aplica o efeito especial (velocidade + reverb).
+                                let (speed, reverb) = match self.draft.audio_effect {
+                                    AudioEffect::None => (1.0, false),
+                                    AudioEffect::BassBoost => (1.0, false),
+                                    AudioEffect::Slowed => (0.8, false),
+                                    AudioEffect::Reverb => (1.0, true),
+                                    AudioEffect::SlowedReverb => (0.8, true),
+                                };
+                                a.set_speed(speed);
+                                let rp = if reverb {
+                                    crate::dsp::ReverbParams::preset_heavy()
+                                } else {
+                                    crate::dsp::ReverbParams::default()
+                                };
+                                a.set_reverb(rp.enabled, rp.room_size, rp.damp, rp.mix, rp.wet_level);
                             }
                         }
                     }
@@ -669,6 +685,78 @@ impl VelqorApp {
                 self.set_volume(v);
             }
         }
+
+        // Qualidade do áudio do YouTube Music (afeta o consumo de banda).
+        let qy = vy + 62.0;
+        text(
+            p,
+            Pos2::new(body.left(), qy),
+            tr("Qualidade do áudio"),
+            10.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        let qualities = [
+            (AudioQuality::Low, tr("Baixa")),
+            (AudioQuality::Medium, tr("Média")),
+            (AudioQuality::High, tr("Alta")),
+        ];
+        let mut qx = body.left();
+        for (quality, label) in qualities {
+            let label_w = p
+                .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
+                .size()
+                .x
+                + 22.0;
+            let r = Rect::from_min_size(Pos2::new(qx, qy + 16.0), Vec2::new(label_w, 22.0));
+            let active = self.settings.audio_quality == quality;
+            let hovered = ui
+                .interact(
+                    r,
+                    ui.scope_id().with(("audio-quality", format!("{:?}", quality))),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .hovered();
+            p.rect(
+                r,
+                CornerRadius::same(6),
+                if active {
+                    alpha(theme.accent, 40)
+                } else if hovered {
+                    Color32::from_white_alpha(10)
+                } else {
+                    theme.panel_hi
+                },
+                Stroke::new(
+                    1.0,
+                    if active { alpha(theme.accent, 160) } else { theme.border_soft },
+                ),
+                StrokeKind::Inside,
+            );
+            ui::text_center(
+                p,
+                r.center(),
+                label,
+                9.0,
+                Weight::Medium,
+                if active { theme.accent } else { theme.text_dim },
+            );
+            if hovered && ui.input(|i| i.pointer.any_click()) {
+                if self.settings.audio_quality != quality {
+                    self.settings.audio_quality = quality;
+                }
+            }
+            qx += label_w + 6.0;
+        }
+        text(
+            p,
+            Pos2::new(body.left(), qy + 44.0),
+            tr("Afeta o consumo de banda do YouTube Music"),
+            9.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
 
         // Velocidade de reprodução.
         let sy = vy + 62.0;

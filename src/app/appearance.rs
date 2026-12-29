@@ -1,6 +1,7 @@
 //! Aba Aparência dos ajustes.
 
 use crate::i18n::tr;
+use crate::model::{DisplayMode, FontFamily};
 use super::*;
 
 impl VelqorApp {
@@ -257,6 +258,161 @@ impl VelqorApp {
             }
         }
 
+        // Modo de exibição.
+        let my = oy + 44.0;
+        text(p, Pos2::new(x + PAD, my), tr("Modo de exibição"), 10.5, Weight::Medium, theme.text_dim);
+        let modes = [
+            (DisplayMode::Glass, tr("Vidro")),
+            (DisplayMode::Solid, tr("Sólido")),
+            (DisplayMode::Translucent, tr("Translúcido")),
+            (DisplayMode::Dark, tr("Escuro")),
+        ];
+        let mut mx = x + PAD;
+        for (mode, label) in modes {
+            let label_w = p
+                .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
+                .size()
+                .x
+                + 22.0;
+            let r = Rect::from_min_size(Pos2::new(mx, my + 16.0), Vec2::new(label_w, 22.0));
+            let active = self.draft.display_mode == mode;
+            let hovered = ui
+                .interact(
+                    r,
+                    ui.scope_id().with(("display-mode", format!("{:?}", mode))),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .hovered();
+            p.rect(
+                r,
+                CornerRadius::same(6),
+                if active {
+                    alpha(theme.accent, 40)
+                } else if hovered {
+                    Color32::from_white_alpha(10)
+                } else {
+                    theme.panel_hi
+                },
+                Stroke::new(
+                    1.0,
+                    if active { alpha(theme.accent, 160) } else { theme.border_soft },
+                ),
+                StrokeKind::Inside,
+            );
+            ui::text_center(
+                p,
+                r.center(),
+                label,
+                9.0,
+                Weight::Medium,
+                if active { theme.accent } else { theme.text_dim },
+            );
+            if hovered && ui.input(|i| i.pointer.any_click()) {
+                if self.draft.display_mode != mode {
+                    self.draft.display_mode = mode;
+                }
+            }
+            mx += label_w + 6.0;
+        }
+
+        // Cor do vidro (só aplica nos modos vidro/translúcido).
+        let cy = my + 50.0;
+        let glass_active = matches!(
+            self.draft.display_mode,
+            DisplayMode::Glass | DisplayMode::Translucent
+        );
+        let glass_col = ui::rgb(self.draft.glass_color);
+        text(p, Pos2::new(x + PAD, cy), tr("Cor do vidro"), 10.5, Weight::Medium, if glass_active { theme.text_dim } else { theme.text_faint });
+        let sw = Rect::from_center_size(
+            Pos2::new(x + PAD + 22.0, cy + 22.0),
+            Vec2::splat(20.0),
+        );
+        let glass_sel = self.draft.display_mode == DisplayMode::Glass || self.draft.display_mode == DisplayMode::Translucent;
+        p.rect_filled(sw, CornerRadius::same(5), if glass_sel { glass_col } else { Color32::from_black_alpha(40) });
+        p.rect_stroke(sw, CornerRadius::same(5), Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
+        let sw_hit = ui.interact(
+            sw.expand(4.0),
+            ui.scope_id().with("glass-color"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if sw_hit.clicked() && glass_sel {
+            // Abre um seletor de matiz simples: ciclo pelas cores de destaque.
+            let hues = ACCENT_PRESETS;
+            let idx = hues
+                .iter()
+                .position(|(_, c)| *c == self.draft.glass_color)
+                .unwrap_or(0);
+            let next = hues[(idx + 1) % hues.len()].1;
+            self.draft.glass_color = next;
+        }
+        text(
+            p,
+            Pos2::new(sw.right() + 10.0, cy + 17.0),
+            if glass_sel { tr("Clique para trocar a cor do vidro") } else { tr("Somente nos modos Vidro e Translúcido") },
+            9.0,
+            Weight::Regular,
+            if glass_sel { theme.text_faint } else { theme.text_faint },
+        );
+
+        // Fonte da interface.
+        let fy = cy + 44.0;
+        text(p, Pos2::new(x + PAD, fy), tr("Fonte da interface"), 10.5, Weight::Medium, theme.text_dim);
+        let fonts = [
+            (FontFamily::Outfit, tr("Outfit")),
+            (FontFamily::System, tr("Sistema")),
+            (FontFamily::Mono, tr("Mono")),
+        ];
+        let mut fx = x + PAD;
+        for (font, label) in fonts {
+            let label_w = p
+                .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
+                .size()
+                .x
+                + 22.0;
+            let r = Rect::from_min_size(Pos2::new(fx, fy + 16.0), Vec2::new(label_w, 22.0));
+            let active = self.draft.font == font;
+            let hovered = ui
+                .interact(
+                    r,
+                    ui.scope_id().with(("font", format!("{:?}", font))),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .hovered();
+            p.rect(
+                r,
+                CornerRadius::same(6),
+                if active {
+                    alpha(theme.accent, 40)
+                } else if hovered {
+                    Color32::from_white_alpha(10)
+                } else {
+                    theme.panel_hi
+                },
+                Stroke::new(
+                    1.0,
+                    if active { alpha(theme.accent, 160) } else { theme.border_soft },
+                ),
+                StrokeKind::Inside,
+            );
+            ui::text_center(
+                p,
+                r.center(),
+                label,
+                9.0,
+                Weight::Medium,
+                if active { theme.accent } else { theme.text_dim },
+            );
+            if hovered && ui.input(|i| i.pointer.any_click()) {
+                if self.draft.font != font {
+                    self.draft.font = font;
+                }
+            }
+            fx += label_w + 6.0;
+        }
+
         // ================= Papel de parede =================
         let y3 = y2 + EFFECTS_H + 14.0;
         section_card(
@@ -317,7 +473,7 @@ impl VelqorApp {
     }
 }
 
-const EFFECTS_H: f32 = 122.0;
+const EFFECTS_H: f32 = 220.0;
 const WALLPAPER_H: f32 = 106.0;
 
 /// Cartão de seção: fundo levemente mais claro, borda suave e título.

@@ -7,10 +7,11 @@ use crate::playback::Playback;
 use crate::discord::Discord;
 use crate::library;
 use crate::model::{
-    AlbumCard, AlbumView, AppSettings, ArtistCard, ArtistView, CommentView, PlaylistView,
-    SearchResults, Track, TrackSource, UserPlaylist, ACCENT_PRESETS, BACKGROUND_PRESETS, DEFAULT_ACCENT,
-    DEFAULT_BACKGROUND, DEFAULT_GLASS_OPACITY, THEME_VERSION,
+    AlbumView, AppSettings, ArtistCard, ArtistView, CommentView, DisplayMode, PlaylistView,
+    SearchResults, Track, TrackSource, UserPlaylist, ACCENT_PRESETS, BACKGROUND_PRESETS,
+    DEFAULT_ACCENT, DEFAULT_BACKGROUND, DEFAULT_GLASS_OPACITY, THEME_VERSION,
 };
+use crate::index::cached_tracks;
 use crate::mpris::{self, Mpris, MprisHost, NowPlaying};
 use crate::storage::{
     load_history, load_playlists, load_settings, save_history, save_playlists, save_settings,
@@ -109,6 +110,8 @@ pub struct VelqorApp {
     pub(crate) listen_clock: std::time::Instant,
     pub(crate) counts_rx: Option<Receiver<Vec<usize>>>,
     pub(crate) library_rx: Option<Receiver<Vec<Track>>>,
+    /// Sincronização de biblioteca em segundo plano (não trava a abertura).
+    pub(crate) library_loading: bool,
     pub(crate) add_folder: String,
     pub(crate) add_folder_focus: bool,
     pub(crate) accent_hex: String,
@@ -127,6 +130,8 @@ pub struct VelqorApp {
     pub(crate) spectrum: Vec<f32>,
     /// Forma de onda suavizada (visualizador em modo onda).
     pub(crate) wave: Vec<f32>,
+    /// Onda da pré-visualização dos ajustes (segue o rascunho, não o salvo).
+    pub(crate) wave_preview: Vec<f32>,
     pub(crate) spec_time: f64,
     /// Faixas cuja duração já foi pedida ao YouTube Music (evita pedir de novo).
     pub(crate) duration_asked: HashSet<String>,
@@ -263,32 +268,34 @@ impl VelqorApp {
         save_settings(&settings);
 
         let library_watcher = LibraryWatcher::new(&scan_dirs);
-        let mut tracks = crate::index::open_library(&scan_dirs);
-        if tracks.is_empty() {
-            tracks = Track::demo();
+        // Abertura rápida: lê só o índice SQLite (cache). A varredura completa de
+        // tags rola em segundo plano para não travar a janela na primeira vez.
+        let mut cached = cached_tracks();
+        if cached.is_empty() {
+            cached = Track::demo();
         }
-        let demos = tracks
+        let demos = cached
             .first()
             .map(|t| t.id.starts_with("demo"))
             .unwrap_or(false);
 
-        let audio = AudioPlayer::new();
-        if let Some(a) = &audio {
-            a.volume(settings.volume);
-            a.set_eq(settings.eq_enabled, settings.eq_gains, settings.normalize);
-        }
+        // O dispositivo de áudio só é aberto quando a primeira faixa for
+        // carregada: evita travar a inicialização esperando o driver de áudio.
         let spectrum = vec![0.0; 84];
-        let library_tracks = tracks.clone();
+        let library_tracks = cached.clone();
         let recent_added = newest_tracks(&library_tracks, 8);
+
+        // A varredura completa de tags acontece em `reload_library()` abaixo,
+        // já em segundo plano, sem trazer a abertura.
         // Reabre na última faixa tocada. Se ela não estiver mais na biblioteca
         // (ou for do YouTube Music), entra na frente da fila em vez de ser
         // perdida.
-        let mut selected = if demos && tracks.len() > 2 { 2 } else { 0 };
+        let mut selected = if demos && cached.len() > 2 { 2 } else { 0 };
         if let Some(last) = settings.last_track.clone() {
-            match tracks.iter().position(|t| t.id == last.id) {
+            match cached.iter().position(|t| t.id == last.id) {
                 Some(pos) => selected = pos,
                 None => {
-                    tracks.insert(0, last);
+                    cached.insert(0, last);
                     selected = 0;
                 }
             }
@@ -332,12 +339,12 @@ impl VelqorApp {
             library_tracks,
             recent_added,
             playback: Playback {
-                track: tracks.get(selected).cloned(),
+                track: cached.get(selected).cloned(),
                 ..Playback::default()
             },
-            tracks,
+            tracks: cached,
             selected,
-            audio,
+            audio: None,
             loaded_track: None,
             volume: settings.volume,
             shuffle: false,
@@ -361,6 +368,7 @@ impl VelqorApp {
             listen_clock: std::time::Instant::now(),
             counts_rx: None,
             library_rx: None,
+            library_loading: true,
             add_folder: String::new(),
             add_folder_focus: false,
             accent_hex: hex(settings.accent),
@@ -378,6 +386,7 @@ impl VelqorApp {
             resume_after_scrub: false,
             spectrum,
             wave: vec![0.0; 256],
+            wave_preview: vec![0.0; 256],
             spec_time: 0.0,
             duration_asked: HashSet::new(),
             duration_scan_at: 0.0,
@@ -471,6 +480,9 @@ impl VelqorApp {
             pending_download: None,
         };
         app.cache_startup();
+        // As curtidas guardadas da última sincronização já valem na abertura: sem
+        // isso o Início mostrava o estado vazio até a página Curtidas ser aberta.
+        app.refresh_liked();
         // Confere em segundo plano o que mudou nas pastas com o app fechado.
         app.reload_library();
         app
@@ -504,6 +516,14 @@ impl eframe::App for VelqorApp {
         self.logic_saw_ui = self.ui_frames;
         if hidden {
             self.tick_hidden(ctx);
+        } else {
+            // A detecção acima atrasa uma chamada: a primeira `logic` depois que a
+            // janela some ainda parece "visível" e nenhum `ui` segue. Se o último
+            // `tick` agendou o repaint com atraso (FPS limitado), ninguém agendaria o
+            // próximo e `tick_hidden` nunca rodaria: o fim da faixa passava batido e a
+            // música parava até a janela voltar. Este repaint de reserva mantém a
+            // corrente; com a janela visível o `tick` agenda um bem menor e vale ele.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
@@ -534,6 +554,16 @@ impl eframe::App for VelqorApp {
             return;
         }
         let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
+        let glass_on = self.settings.glass;
+        let use_glass_color = matches!(
+            self.settings.display_mode,
+            DisplayMode::Glass | DisplayMode::Translucent
+        );
+        let glass_tint = if use_glass_color {
+            ui::rgb(self.settings.glass_color)
+        } else {
+            theme.bg
+        };
         if let Some(wallpaper) = &self.wallpaper {
             let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
             let (index, _) = wallpaper.frame_at(elapsed);
@@ -550,25 +580,36 @@ impl eframe::App for VelqorApp {
             };
             p.image(texture.id(), screen, uv, Color32::WHITE);
         }
-        let bg_alpha = if self.wallpaper.is_some() {
-            if self.settings.glass {
-                (150.0 + glass_strength * 55.0) as u8
-            } else {
-                188
+        // Alfa de fundo conforme o modo de exibição.
+        let bg_alpha = match self.settings.display_mode {
+            DisplayMode::Glass => {
+                if self.wallpaper.is_some() {
+                    if glass_on { (150.0 + glass_strength * 55.0) as u8 } else { 188 }
+                } else if glass_on {
+                    (glass_strength * 130.0) as u8
+                } else {
+                    255
+                }
             }
-        } else if self.settings.glass {
-            (glass_strength * 130.0) as u8
-        } else {
-            255
+            DisplayMode::Solid => 255,
+            DisplayMode::Translucent => {
+                if self.wallpaper.is_some() { 170 } else { (glass_strength * 110.0 + 90.0) as u8 }
+            }
+            DisplayMode::Dark => 255,
         };
-        p.rect_filled(screen, CornerRadius::same(0), alpha(theme.bg, bg_alpha));
+        let bg_color = if self.settings.display_mode == DisplayMode::Dark {
+            Color32::from_rgb(6, 6, 10)
+        } else {
+            theme.bg
+        };
+        p.rect_filled(screen, CornerRadius::same(0), alpha(bg_color, bg_alpha));
         p.circle_filled(
             Pos2::new(screen.right() - 100.0, screen.top()),
             380.0,
             alpha(theme.accent, 7),
         );
-        if self.settings.glass {
-            // Soft scrims keep text readable without blurring the wallpaper.
+        // Scrims de vidro só nos modos que usam vidro.
+        if glass_on && matches!(self.settings.display_mode, DisplayMode::Glass | DisplayMode::Translucent) {
             let bands = 10;
             for i in 0..bands {
                 let t = i as f32 / bands as f32;
@@ -577,7 +618,7 @@ impl eframe::App for VelqorApp {
                     Pos2::new(screen.right(), screen.top() + (i + 1) as f32 * 6.6 + 1.0),
                 );
                 let a = (45.0 * (1.0 - t) * glass_strength) as u8;
-                p.rect_filled(band, CornerRadius::same(0), alpha(theme.bg, a));
+                p.rect_filled(band, CornerRadius::same(0), alpha(glass_tint, a));
             }
             p.rect_filled(
                 Rect::from_min_max(
@@ -585,7 +626,7 @@ impl eframe::App for VelqorApp {
                     screen.right_bottom(),
                 ),
                 CornerRadius::same(0),
-                alpha(theme.bg, (90.0 * glass_strength) as u8),
+                alpha(glass_tint, (90.0 * glass_strength) as u8),
             );
         }
 

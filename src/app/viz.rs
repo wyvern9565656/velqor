@@ -9,10 +9,10 @@ use crate::model::VisualizerStyle;
 const FPS_CHOICES: [u32; 4] = [30, 60, 120, 0];
 
 impl VelqorApp {
-    /// Ligado/estilo/FPS do visualizador. Com os ajustes abertos vale o rascunho,
-    /// assim a pré-visualização reage na hora; fechados, vale o que foi salvo.
+    /// Ligado/estilo/FPS do visualizador **salvos**. O player só muda ao salvar os
+    /// ajustes; a pré-visualização da janela usa o rascunho por conta própria.
     pub(super) fn visualizer_config(&self) -> (bool, VisualizerStyle, u32) {
-        let s = if self.settings_open { &self.draft } else { &self.settings };
+        let s = &self.settings;
         (s.visualizer_enabled, s.visualizer_style, s.visualizer_fps)
     }
 
@@ -55,6 +55,22 @@ impl VelqorApp {
             theme,
         ) {
             self.draft.visualizer_style = style;
+        }
+        // Suavizar só faz sentido na onda; fica ao lado do seletor de estilo.
+        if enabled && self.draft.visualizer_style == VisualizerStyle::Wave {
+            if toggle_switch(
+                ui,
+                p,
+                Pos2::new(body.left() + 212.0, sy + 24.0),
+                self.draft.visualizer_smooth,
+                tr("Suavizar onda"),
+                "viz-smooth",
+                accent,
+                theme,
+                None,
+            ) {
+                self.draft.visualizer_smooth = !self.draft.visualizer_smooth;
+            }
         }
 
         // FPS.
@@ -118,7 +134,7 @@ impl VelqorApp {
             let zone = preview.shrink2(Vec2::new(10.0, 10.0));
             match self.draft.visualizer_style {
                 VisualizerStyle::Bars => draw_bars_in(p, zone, &self.spectrum, accent, 56),
-                VisualizerStyle::Wave => draw_wave_in(p, zone, &self.wave, accent, None),
+                VisualizerStyle::Wave => draw_wave_in(p, zone, &self.wave_preview, accent, None),
             }
             if !self.playback.playing {
                 ui::text_center(

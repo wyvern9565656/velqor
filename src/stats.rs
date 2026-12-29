@@ -124,6 +124,15 @@ struct Summary {
     tracks: usize,
 }
 
+/// Devolve apenas o primeiro artista quando a string traz vários (ex.: "A, B").
+fn first_artist(artist: &str) -> String {
+    artist
+        .split(',')
+        .next()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| artist.to_string())
+}
+
 fn aggregate(events: &[PlayEvent], period: Period, kind: Kind) -> (Vec<Item>, Summary) {
     let now = now_secs();
     let since = match period {
@@ -138,10 +147,13 @@ fn aggregate(events: &[PlayEvent], period: Period, kind: Kind) -> (Vec<Item>, Su
     for e in events.iter().filter(|e| e.ts >= since) {
         sum.secs += e.secs as f64;
         sum.plays += 1;
-        artists.insert(e.artist.to_lowercase());
+        artists.insert(first_artist(&e.artist).to_lowercase());
         tracks.insert(e.id.clone());
         let (key, label, sub) = match kind {
-            Kind::Artists => (e.artist.to_lowercase(), e.artist.clone(), String::new()),
+            Kind::Artists => {
+                let a = first_artist(&e.artist);
+                (a.to_lowercase(), a, String::new())
+            },
             Kind::Tracks => (e.id.clone(), e.title.clone(), e.artist.clone()),
             Kind::Albums => (
                 format!("{}|{}", e.album.to_lowercase(), e.artist.to_lowercase()),

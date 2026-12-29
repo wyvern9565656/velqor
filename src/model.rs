@@ -341,6 +341,91 @@ pub struct AppSettings {
     /// Barras de espectro ou forma de onda.
     #[serde(default)]
     pub visualizer_style: VisualizerStyle,
+    /// Suaviza a forma de onda (só no estilo onda). Desligado por padrão: onda "crua".
+    #[serde(default)]
+    pub visualizer_smooth: bool,
+
+    // ---------------- Personalização extra ----------------
+
+    /// Modo de exibição da interface: vidro, sólido, translúcido ou escuro.
+    #[serde(default = "default_display_mode")]
+    pub display_mode: DisplayMode,
+    /// Cor da tinta do vidro (só usada quando `display_mode` é Vidro).
+    #[serde(default = "default_glass_color")]
+    pub glass_color: [u8; 3],
+    /// Família de fonte da interface.
+    #[serde(default = "default_font")]
+    pub font: FontFamily,
+    /// Qualidade do áudio do YouTube Music (afeta o consumo de banda).
+    #[serde(default = "default_audio_quality")]
+    pub audio_quality: AudioQuality,
+    /// Efeito especial do equalizador/reprodução (nenhum, graves, desacelerado, reverb, ambos).
+    #[serde(default)]
+    pub audio_effect: AudioEffect,
+}
+
+fn default_display_mode() -> DisplayMode {
+    DisplayMode::Glass
+}
+
+fn default_glass_color() -> [u8; 3] {
+    [133, 255, 133]
+}
+
+fn default_font() -> FontFamily {
+    FontFamily::Outfit
+}
+
+fn default_audio_quality() -> AudioQuality {
+    AudioQuality::High
+}
+
+/// Modo de exibição da janela principal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayMode {
+    /// Painéis com efeito vidro sobre o papel de parede/fundo.
+    #[default]
+    Glass,
+    /// Painéis sólidos, sem vidro.
+    Solid,
+    /// Vidro mais leve, com cor de vidro visível.
+    Translucent,
+    /// Tudo escuro, sem efeito de vidro.
+    Dark,
+}
+
+/// Família de fonte usada na interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontFamily {
+    #[default]
+    Outfit,
+    System,
+    Mono,
+}
+
+/// Qualidade do áudio streamado do YouTube Music. Afeta o bitrate pedido e,
+/// portanto, o consumo de banda.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioQuality {
+    Low,
+    Medium,
+    #[default]
+    High,
+}
+
+/// Efeito especial aplicado na reprodução (equalizador + velocidade).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioEffect {
+    #[default]
+    None,
+    BassBoost,
+    Slowed,
+    Reverb,
+    SlowedReverb,
 }
 
 fn default_cache_limit() -> u64 {
@@ -401,6 +486,12 @@ impl Default for AppSettings {
             visualizer_enabled: true,
             visualizer_fps: 0,
             visualizer_style: VisualizerStyle::Bars,
+            visualizer_smooth: false,
+            display_mode: default_display_mode(),
+            glass_color: default_glass_color(),
+            font: default_font(),
+            audio_quality: default_audio_quality(),
+            audio_effect: AudioEffect::None,
         }
     }
 }
