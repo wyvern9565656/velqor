@@ -577,11 +577,9 @@ impl eframe::App for VelqorApp {
         } else {
             255
         };
-        let bg = match look.glass_color {
-            Some(c) if look.glass => mix(theme.bg, ui::rgb(c), 0.35),
-            _ => theme.bg,
-        };
-        p.rect_filled(screen, crate::ui::cr(0), alpha(bg, bg_alpha));
+        // Fundo: sempre usa a cor de fundo do usuário. A cor do vidro só
+        // entra nos painéis via paint_shell(), não vaza para a tela inteira.
+        p.rect_filled(screen, crate::ui::cr(0), alpha(theme.bg, bg_alpha));
         p.circle_filled(
             Pos2::new(screen.right() - 100.0, screen.top()),
             380.0,
