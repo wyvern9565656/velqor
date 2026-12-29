@@ -131,6 +131,7 @@ impl VelqorApp {
             let cache = ytmusic::audio_cache_path(&video_id);
             self.pending_download = Some((track.clone(), dest));
             self.yt.send(YtCommand::Stream {
+                quality: self.settings.audio_quality,
                 video_id,
                 path: cache,
             });
@@ -164,7 +165,7 @@ impl VelqorApp {
                     .fill(Color32::from_rgb(26, 26, 34))
                     .stroke(egui::Stroke::new(1.0, theme.border))
                     .inner_margin(egui::Margin::symmetric(6, 6))
-                    .corner_radius(egui::CornerRadius::same(10));
+                    .corner_radius(crate::ui::cr(10));
                 frame.show(ui, |ui| {
                     ui.set_min_width(196.0);
                     ui.spacing_mut().item_spacing.y = 3.0;
@@ -293,7 +294,7 @@ fn item(
     if resp.hovered() {
         ui.painter().rect_filled(
             resp.rect,
-            egui::CornerRadius::same(6),
+            crate::ui::cr(6),
             Color32::from_white_alpha(10),
         );
     }

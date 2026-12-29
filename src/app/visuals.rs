@@ -2,6 +2,7 @@
 
 use crate::i18n::tr;
 use super::*;
+use crate::model::PanelStyle;
 
 impl VelqorApp {
 
@@ -13,9 +14,15 @@ impl VelqorApp {
                 return None;
             };
             let now = ctx.input(|i| i.time);
-            let fps = crate::splash::FPS * crate::splash::SPEED;
+            let short = self.settings.splash_mode == crate::model::SplashMode::Short;
             let start = crate::splash::START_FRAME.min(splash.frame_count().saturating_sub(1));
             let frames = splash.frame_count().saturating_sub(start).max(1);
+            // Curta: os mesmos quadros em menos de um segundo (pulando alguns).
+            let fps = if short {
+                frames as f32 / 0.8
+            } else {
+                crate::splash::FPS * crate::splash::SPEED
+            };
             let total = frames as f32 / fps;
             let started = *splash.started.get_or_insert(now);
             let skip = ctx.input(|i| {
@@ -48,7 +55,8 @@ impl VelqorApp {
                     splash.index = idx;
                 }
             }
-            let fade = ((elapsed - total) / crate::splash::FADE).clamp(0.0, 1.0);
+            let fade_secs = if short { 0.2 } else { crate::splash::FADE };
+            let fade = ((elapsed - total) / fade_secs).clamp(0.0, 1.0);
             let alpha = 1.0 - fade;
             (total, fade >= 1.0, alpha)
         };
@@ -70,7 +78,7 @@ impl VelqorApp {
             return;
         };
         let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        p.rect_filled(screen, CornerRadius::same(0), ui::alpha(theme.bg, a));
+        p.rect_filled(screen, crate::ui::cr(0), ui::alpha(theme.bg, a));
         let green = Color32::from_rgb(0x85, 0xFF, 0x85);
         let side = (screen.width().min(screen.height()) * 0.44).clamp(170.0, 320.0);
         let center = screen.center();
@@ -114,27 +122,54 @@ impl VelqorApp {
     pub(super) fn paint_shell(&self, p: &egui::Painter, rect: Rect, radius: CornerRadius, theme: &Theme) {
         let shell = self.shell;
         let r = radius.nw.max(radius.ne).max(radius.sw).max(radius.se);
-        let (stroke_alpha, highlight) = if self.glass_active() {
-            let k = self.settings.glass_opacity.clamp(0.0, 1.0);
-            p.rect_filled(rect, radius, alpha(theme.bg, (140.0 + k * 100.0) as u8));
+        let mut edge = shell.tint;
+        let (stroke_alpha, highlight) = if self.look().glass {
+            // A opacidade controla o véu de verdade, e a cor escolhida tinge o
+            // vidro (antes o véu escuro era quase opaco e tudo ficava preto).
+            let k = self.look().glass_opacity.clamp(0.0, 1.0);
+            let chosen = self.look().glass_color.map(ui::rgb);
+            let tint = chosen.unwrap_or(shell.tint);
+            edge = tint;
+            let veil = match chosen {
+                Some(c) => mix(theme.bg, c, 0.45),
+                None => mix(theme.bg, shell.tint, 0.22),
+            };
+            p.rect_filled(rect, radius, alpha(veil, (45.0 + k * 175.0) as u8));
             ui::gradient_round(
                 p,
                 rect,
                 r,
-                alpha(shell.tint, (104.0 + k * 40.0) as u8),
-                alpha(shell.tint, (26.0 + k * 26.0) as u8),
+                alpha(tint, (52.0 + k * 60.0) as u8),
+                alpha(tint, (14.0 + k * 34.0) as u8),
             );
-            (58, 26)
+            (70, 34)
         } else {
-            ui::gradient_round(
-                p,
-                rect,
-                r,
-                mix(theme.panel, shell.tint, 0.34),
-                mix(theme.bg, shell.tint, 0.12),
-            );
-            (46, 16)
+            match self.look().panel_style {
+                PanelStyle::Gradient => {
+                    ui::gradient_round(
+                        p,
+                        rect,
+                        r,
+                        mix(theme.panel, shell.tint, 0.34),
+                        mix(theme.bg, shell.tint, 0.12),
+                    );
+                    (46, 16)
+                }
+                PanelStyle::Solid => {
+                    p.rect_filled(rect, radius, mix(theme.panel, shell.tint, 0.14));
+                    (0, 0)
+                }
+                PanelStyle::Outline => {
+                    p.rect_filled(rect, radius, alpha(theme.bg, 120));
+                    (130, 0)
+                }
+                PanelStyle::Amoled => {
+                    p.rect_filled(rect, radius, Color32::BLACK);
+                    (38, 0)
+                }
+            }
         };
+        let shell = Shell { tint: edge, ..shell };
         p.hline(
             rect.x_range().shrink(r as f32),
             rect.top() + 1.0,

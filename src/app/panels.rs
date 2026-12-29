@@ -12,7 +12,7 @@ impl VelqorApp {
         let panel = Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + w, bottom));
         let p = ui.painter().clone();
         let p = &p;
-        self.paint_shell(p, panel, CornerRadius::same(16), theme);
+        self.paint_shell(p, panel, crate::ui::cr(16), theme);
         p.circle_filled(
             Pos2::new(panel.left() + 22.0, panel.top() + 28.0),
             90.0,
@@ -53,7 +53,7 @@ impl VelqorApp {
             if active {
                 p.rect(
                     rect,
-                    CornerRadius::same(9),
+                    crate::ui::cr(9),
                     alpha(theme.accent, 34),
                     Stroke::new(1.0, alpha(theme.accent, 80)),
                     StrokeKind::Inside,
@@ -63,11 +63,11 @@ impl VelqorApp {
                         Pos2::new(rect.left() + 1.0, rect.center().y - 9.0),
                         Vec2::new(2.5, 18.0),
                     ),
-                    CornerRadius::same(2),
+                    crate::ui::cr(2),
                     theme.accent,
                 );
             } else if resp.hovered() {
-                p.rect_filled(rect, CornerRadius::same(9), Color32::from_black_alpha(70));
+                p.rect_filled(rect, crate::ui::cr(9), Color32::from_black_alpha(70));
             }
             icon(
                 p,
@@ -143,7 +143,7 @@ impl VelqorApp {
         if local_resp.hovered() || self.page == Page::Local {
             p.rect_filled(
                 local_row,
-                CornerRadius::same(8),
+                crate::ui::cr(8),
                 if local_resp.hovered() {
                     alpha(theme.accent, 26)
                 } else {
@@ -182,7 +182,7 @@ impl VelqorApp {
             .interact(yt_row, ui.scope_id().with("sidebar-yt"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if yt_resp.hovered() {
-            p.rect_filled(yt_row, CornerRadius::same(8), alpha(theme.accent, 26));
+            p.rect_filled(yt_row, crate::ui::cr(8), alpha(theme.accent, 26));
         }
         p.circle_filled(
             Pos2::new(yt_row.left() + 12.0, yt_row.center().y),
@@ -236,7 +236,7 @@ impl VelqorApp {
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         p.rect(
             add_folder,
-            CornerRadius::same(9),
+            crate::ui::cr(9),
             if add_resp.hovered() {
                 Color32::from_black_alpha(80)
             } else {
@@ -443,7 +443,7 @@ impl VelqorApp {
         );
         p.rect_filled(
             Rect::from_min_size(Pos2::new(left, top + 9.0), Vec2::new(3.0, 27.0)),
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             theme.accent,
         );
         text(
@@ -533,12 +533,12 @@ impl VelqorApp {
         // Sombra suave: o cartão fica claramente à frente do fundo.
         p.rect_filled(
             card.translate(Vec2::new(0.0, 3.0)).expand(1.0),
-            CornerRadius::same(17),
+            crate::ui::cr(17),
             Color32::from_black_alpha(40),
         );
         p.rect(
             card,
-            CornerRadius::same(16),
+            crate::ui::cr(16),
             card_fill,
             Stroke::new(1.0, alpha(cover_color, 38)),
             StrokeKind::Inside,
@@ -552,7 +552,7 @@ impl VelqorApp {
         let base = mix(theme.bg, [255, 255, 255], 0.055);
         p.rect(
             art,
-            CornerRadius::same(12),
+            crate::ui::cr(12),
             base,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -567,7 +567,7 @@ impl VelqorApp {
             );
             p.rect_stroke(
                 art,
-                CornerRadius::same(12),
+                crate::ui::cr(12),
                 Stroke::new(1.0, alpha(*color, 110)),
                 StrokeKind::Inside,
             );
@@ -651,7 +651,7 @@ impl VelqorApp {
         } else {
             p.rect_filled(
                 Rect::from_min_size(Pos2::new(mx, y + 5.0), Vec2::new(12.0, 2.0)),
-                CornerRadius::same(1),
+                crate::ui::cr(1),
                 theme.accent,
             );
         }
@@ -796,7 +796,7 @@ impl VelqorApp {
                 Pos2::new(screen.left() + 16.0, y - 6.0),
                 galley.size() + Vec2::new(12.0, 12.0),
             ),
-            CornerRadius::same(7),
+            crate::ui::cr(7),
             Color32::from_black_alpha(140),
         );
         text(

@@ -9,10 +9,10 @@ use crate::model::VisualizerStyle;
 const FPS_CHOICES: [u32; 4] = [30, 60, 120, 0];
 
 impl VelqorApp {
-    /// Ligado/estilo/FPS do visualizador **salvos**. O player só muda ao salvar os
-    /// ajustes; a pré-visualização da janela usa o rascunho por conta própria.
+    /// Ligado/estilo/FPS do visualizador. Com os ajustes abertos vale o rascunho,
+    /// assim a pré-visualização reage na hora; fechados, vale o que foi salvo.
     pub(super) fn visualizer_config(&self) -> (bool, VisualizerStyle, u32) {
-        let s = &self.settings;
+        let s = if self.settings_open { &self.draft } else { &self.settings };
         (s.visualizer_enabled, s.visualizer_style, s.visualizer_fps)
     }
 
@@ -55,22 +55,6 @@ impl VelqorApp {
             theme,
         ) {
             self.draft.visualizer_style = style;
-        }
-        // Suavizar só faz sentido na onda; fica ao lado do seletor de estilo.
-        if enabled && self.draft.visualizer_style == VisualizerStyle::Wave {
-            if toggle_switch(
-                ui,
-                p,
-                Pos2::new(body.left() + 212.0, sy + 24.0),
-                self.draft.visualizer_smooth,
-                tr("Suavizar onda"),
-                "viz-smooth",
-                accent,
-                theme,
-                None,
-            ) {
-                self.draft.visualizer_smooth = !self.draft.visualizer_smooth;
-            }
         }
 
         // FPS.
@@ -116,7 +100,7 @@ impl VelqorApp {
         let preview = Rect::from_min_size(Pos2::new(body.left(), py + 22.0), Vec2::new(w, 84.0));
         p.rect(
             preview,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             theme.panel_hi,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -134,7 +118,7 @@ impl VelqorApp {
             let zone = preview.shrink2(Vec2::new(10.0, 10.0));
             match self.draft.visualizer_style {
                 VisualizerStyle::Bars => draw_bars_in(p, zone, &self.spectrum, accent, 56),
-                VisualizerStyle::Wave => draw_wave_in(p, zone, &self.wave_preview, accent, None),
+                VisualizerStyle::Wave => draw_wave_in(p, zone, &self.wave, accent, None),
             }
             if !self.playback.playing {
                 ui::text_center(
@@ -211,7 +195,7 @@ impl VelqorApp {
         );
         p.rect(
             note,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             Color32::TRANSPARENT,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -276,7 +260,7 @@ fn segmented<T: Copy + PartialEq>(
             )
         };
         let color = if enabled { color } else { alpha(color, 90) };
-        p.rect(rect, CornerRadius::same(6), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+        p.rect(rect, crate::ui::cr(6), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
         ui::text_center(p, rect.center(), name, 10.0, Weight::Medium, color);
         if enabled && resp.clicked() {
             picked = Some(*value);
@@ -299,7 +283,7 @@ pub(super) fn draw_bars_in(p: &egui::Painter, zone: Rect, spectrum: &[f32], colo
         let x = zone.left() + i as f32 * slot + (slot - bar_w) * 0.5;
         p.rect_filled(
             Rect::from_min_max(Pos2::new(x, zone.bottom() - h), Pos2::new(x + bar_w, zone.bottom())),
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             alpha(color, (60.0 + energy * 150.0) as u8),
         );
     }

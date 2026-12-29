@@ -8,7 +8,7 @@ use crate::storage::config_dir;
 use crate::ui::{self, alpha, font, icon, text, text_right, Icon, Theme, Weight};
 use crate::ytmusic;
 use eframe::egui::{
-    self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -64,19 +64,6 @@ pub fn audio_dir() -> PathBuf {
 }
 
 /// Arquivos de áudio completos do cache (ignora downloads em andamento).
-/// Ordem em que os arquivos do cache seriam removidos: do menos usado para o mais
-/// usado (o que não está no índice conta como o mais antigo), sem os protegidos
-/// (faixa tocando / acabada de baixar). Pura: não toca o disco.
-fn eviction_order<K: Ord>(
-    mut files: Vec<(PathBuf, u64)>,
-    last_used: impl Fn(&Path) -> K,
-    is_protected: impl Fn(&Path) -> bool,
-) -> Vec<(PathBuf, u64)> {
-    files.retain(|(p, _)| !is_protected(p));
-    files.sort_by_key(|(p, _)| last_used(p));
-    files
-}
-
 fn audio_files() -> Vec<(PathBuf, u64)> {
     let Ok(rd) = std::fs::read_dir(audio_dir()) else {
         return Vec::new();
@@ -206,7 +193,7 @@ impl VelqorApp {
         self.cache_index.entries.retain(|e| e.track.path.exists());
         let mut dirty = before != self.cache_index.entries.len();
 
-        let files = audio_files();
+        let mut files = audio_files();
         let mut total: u64 = files.iter().map(|(_, s)| *s).sum();
         if total > limit {
             let current = self.cache_current_path();
@@ -223,9 +210,13 @@ impl VelqorApp {
                     .unwrap_or(0)
             };
             if self.settings.cache_evict_old {
-                for (path, size) in eviction_order(files, last_used, is_protected) {
+                files.sort_by_key(|(p, _)| last_used(p));
+                for (path, size) in files {
                     if total <= limit {
                         break;
+                    }
+                    if is_protected(&path) {
+                        continue;
                     }
                     if std::fs::remove_file(&path).is_ok() {
                         total = total.saturating_sub(size);
@@ -315,7 +306,7 @@ impl VelqorApp {
         // Interruptor principal.
         let enabled = self.draft.cache_enabled;
         let row = Rect::from_min_size(body.min, Vec2::new(w, 56.0));
-        p.rect(row, CornerRadius::same(8), theme.panel_hi, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
+        p.rect(row, crate::ui::cr(8), theme.panel_hi, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
         text(p, Pos2::new(row.left() + 16.0, row.top() + 12.0), tr("Guardar músicas no cache"), 11.5, Weight::Medium, theme.text);
         text(
             p,
@@ -350,11 +341,11 @@ impl VelqorApp {
             theme.accent,
         );
         let bar = Rect::from_min_size(Pos2::new(body.left(), uy + 22.0), Vec2::new(w, 6.0));
-        p.rect_filled(bar, CornerRadius::same(3), theme.panel_hi);
+        p.rect_filled(bar, crate::ui::cr(3), theme.panel_hi);
         let frac = (used as f64 / (limit_mb as f64 * 1024.0 * 1024.0)).clamp(0.0, 1.0) as f32;
         p.rect_filled(
             Rect::from_min_size(bar.min, Vec2::new(bar.width() * frac, 6.0)),
-            CornerRadius::same(3),
+            crate::ui::cr(3),
             if frac > 0.92 { Color32::from_rgb(240, 150, 110) } else { accent },
         );
 
@@ -369,7 +360,7 @@ impl VelqorApp {
             let active = self.draft.cache_limit_mb == mb;
             p.rect(
                 chip,
-                CornerRadius::same(8),
+                crate::ui::cr(8),
                 if active { alpha(accent, 40) } else { theme.panel_hi },
                 Stroke::new(1.0, if active { alpha(accent, 140) } else { theme.border_soft }),
                 StrokeKind::Inside,
@@ -391,7 +382,7 @@ impl VelqorApp {
         let cy = chip_y + 44.0;
         text(p, Pos2::new(body.left(), cy + 6.0), tr("Personalizado"), 10.0, Weight::Regular, dim);
         let input = Rect::from_min_size(Pos2::new(body.left() + 100.0, cy), Vec2::new(90.0, 28.0));
-        p.rect(input, CornerRadius::same(6), theme.panel, Stroke::new(1.0, theme.border), StrokeKind::Inside);
+        p.rect(input, crate::ui::cr(6), theme.panel, Stroke::new(1.0, theme.border), StrokeKind::Inside);
         let edit = egui::TextEdit::singleline(&mut self.cache_limit_text)
             .font(font(10.5, Weight::Regular))
             .text_color(theme.text)
@@ -411,7 +402,7 @@ impl VelqorApp {
             let active = self.cache_limit_gb == (i == 1);
             p.rect(
                 r,
-                CornerRadius::same(7),
+                crate::ui::cr(7),
                 if active { alpha(accent, 40) } else { theme.panel_hi },
                 Stroke::new(1.0, if active { alpha(accent, 140) } else { theme.border_soft }),
                 StrokeKind::Inside,
@@ -440,7 +431,7 @@ impl VelqorApp {
         let ey = cy + 46.0;
         let evict = self.draft.cache_evict_old;
         let erow = Rect::from_min_size(Pos2::new(body.left(), ey), Vec2::new(w, 56.0));
-        p.rect(erow, CornerRadius::same(8), theme.panel_hi, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
+        p.rect(erow, crate::ui::cr(8), theme.panel_hi, Stroke::new(1.0, theme.border_soft), StrokeKind::Inside);
         text(p, Pos2::new(erow.left() + 16.0, erow.top() + 12.0), tr("Apagar músicas antigas"), 11.5, Weight::Medium, if enabled { theme.text } else { theme.text_dim });
         text(
             p,
@@ -483,48 +474,11 @@ impl VelqorApp {
 }
 
 fn draw_switch(p: &egui::Painter, switch: Rect, on: bool, accent: Color32, theme: &Theme) {
-    p.rect_filled(switch, CornerRadius::same(10), if on { accent } else { theme.border });
+    p.rect_filled(switch, crate::ui::cr(10), if on { accent } else { theme.border });
     let knob_x = if on { switch.right() - 10.0 } else { switch.left() + 10.0 };
     p.circle_filled(
         Pos2::new(knob_x, switch.center().y),
         7.0,
         if on { Color32::WHITE } else { theme.text_faint },
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn f(name: &str, size: u64) -> (PathBuf, u64) {
-        (PathBuf::from(name), size)
-    }
-
-    #[test]
-    fn remove_primeiro_o_menos_usado() {
-        let files = vec![f("novo.m4a", 10), f("velho.m4a", 10), f("meio.m4a", 10)];
-        let used = |p: &Path| match p.to_str().unwrap() {
-            "velho.m4a" => 100u64,
-            "meio.m4a" => 200,
-            _ => 300,
-        };
-        let order = eviction_order(files, used, |_| false);
-        let names: Vec<_> = order.iter().map(|(p, _)| p.to_str().unwrap()).collect();
-        assert_eq!(names, ["velho.m4a", "meio.m4a", "novo.m4a"]);
-    }
-
-    #[test]
-    fn arquivo_fora_do_indice_e_o_primeiro_a_sair() {
-        let files = vec![f("indexado.m4a", 5), f("orfao.m4a", 5)];
-        let used = |p: &Path| if p.to_str() == Some("indexado.m4a") { 50u64 } else { 0 };
-        let order = eviction_order(files, used, |_| false);
-        assert_eq!(order[0].0, PathBuf::from("orfao.m4a"));
-    }
-
-    #[test]
-    fn faixa_protegida_nunca_e_candidata() {
-        let files = vec![f("tocando.m4a", 99), f("outra.m4a", 1)];
-        let order = eviction_order(files, |_| 0u64, |p| p.to_str() == Some("tocando.m4a"));
-        assert_eq!(order, vec![f("outra.m4a", 1)]);
-    }
 }

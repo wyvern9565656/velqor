@@ -90,16 +90,6 @@ pub fn cached_tracks() -> Vec<Track> {
     live_tracks(&conn)
 }
 
-/// Biblioteca para a UI na abertura: vem do índice. Só na primeira execução
-/// (índice vazio) faz a varredura completa, uma vez.
-pub fn open_library(dirs: &[PathBuf]) -> Vec<Track> {
-    let cached = cached_tracks();
-    if cached.is_empty() && !dirs.is_empty() {
-        return sync(dirs);
-    }
-    cached
-}
-
 /// Atualiza o índice e devolve as faixas válidas. Arquivos com mtime e tamanho
 /// iguais aos guardados não têm as tags relidas.
 pub fn sync(dirs: &[PathBuf]) -> Vec<Track> {

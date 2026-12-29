@@ -7,11 +7,10 @@ use crate::playback::Playback;
 use crate::discord::Discord;
 use crate::library;
 use crate::model::{
-    AlbumView, AppSettings, ArtistCard, ArtistView, CommentView, DisplayMode, PlaylistView,
-    SearchResults, Track, TrackSource, UserPlaylist, ACCENT_PRESETS, BACKGROUND_PRESETS,
-    DEFAULT_ACCENT, DEFAULT_BACKGROUND, DEFAULT_GLASS_OPACITY, THEME_VERSION,
+    AlbumCard, AlbumView, AppSettings, ArtistCard, ArtistView, CommentView, PlaylistView,
+    SearchResults, Track, TrackSource, UserPlaylist, ACCENT_PRESETS, BACKGROUND_PRESETS, DEFAULT_ACCENT,
+    DEFAULT_BACKGROUND, DEFAULT_GLASS_OPACITY, THEME_VERSION,
 };
-use crate::index::cached_tracks;
 use crate::mpris::{self, Mpris, MprisHost, NowPlaying};
 use crate::storage::{
     load_history, load_playlists, load_settings, save_history, save_playlists, save_settings,
@@ -45,8 +44,10 @@ mod home;
 mod integrations;
 mod language_tab;
 mod library_ctl;
+mod lifecycle;
 mod navigation;
 mod panels;
+mod personalize;
 mod player;
 mod search_page;
 mod settings_window;
@@ -110,8 +111,6 @@ pub struct VelqorApp {
     pub(crate) listen_clock: std::time::Instant,
     pub(crate) counts_rx: Option<Receiver<Vec<usize>>>,
     pub(crate) library_rx: Option<Receiver<Vec<Track>>>,
-    /// Sincronização de biblioteca em segundo plano (não trava a abertura).
-    pub(crate) library_loading: bool,
     pub(crate) add_folder: String,
     pub(crate) add_folder_focus: bool,
     pub(crate) accent_hex: String,
@@ -130,8 +129,6 @@ pub struct VelqorApp {
     pub(crate) spectrum: Vec<f32>,
     /// Forma de onda suavizada (visualizador em modo onda).
     pub(crate) wave: Vec<f32>,
-    /// Onda da pré-visualização dos ajustes (segue o rascunho, não o salvo).
-    pub(crate) wave_preview: Vec<f32>,
     pub(crate) spec_time: f64,
     /// Faixas cuja duração já foi pedida ao YouTube Music (evita pedir de novo).
     pub(crate) duration_asked: HashSet<String>,
@@ -245,11 +242,29 @@ pub struct VelqorApp {
     /// Quando não muda, a janela está oculta e o eframe só chama `logic`.
     pub(crate) ui_frames: u64,
     pub(crate) logic_saw_ui: u64,
+    pub(crate) tray: std::rc::Rc<crate::tray::Tray>,
+    /// A janela foi fechada para a bandeja (não é para encerrar).
+    pub(crate) to_tray: bool,
+    pub(crate) quitting: bool,
+    /// Sem janela: nada de texturas nem de desenho.
+    pub(crate) headless: bool,
+    /// A saída de áudio só é aberta depois da primeira tela (ou ao tocar).
+    pub(crate) audio_tried: bool,
+    /// Atualiza o "Início" uma vez por sessão; até lá vale o da sessão anterior.
+    pub(crate) home_refreshed: bool,
+    pub(crate) wallpaper_rx: Option<Receiver<Option<Wallpaper>>>,
+    pub(crate) watcher_rx: Option<Receiver<Option<LibraryWatcher>>>,
+    /// Fonte e escala em uso na janela atual.
+    pub(crate) applied_font: String,
+    pub(crate) applied_scale: f32,
+    pub(crate) system_fonts: Option<Vec<ui::SystemFont>>,
+    pub(crate) fonts_rx: Option<Receiver<Vec<ui::SystemFont>>>,
+    pub(crate) glass_hex: String,
+    pub(crate) text_hex: String,
 }
 
 impl VelqorApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        ui::install_fonts(&cc.egui_ctx);
+    pub fn new(ctx: &egui::Context, tray: std::rc::Rc<crate::tray::Tray>) -> Self {
         let first_run = !crate::storage::config_dir().join("settings.json").exists();
         let mut settings = load_settings();
         crate::i18n::set_lang(crate::i18n::Lang::from_code(&settings.language));
@@ -267,35 +282,29 @@ impl VelqorApp {
         settings.theme_version = THEME_VERSION;
         save_settings(&settings);
 
-        let library_watcher = LibraryWatcher::new(&scan_dirs);
-        // Abertura rápida: lê só o índice SQLite (cache). A varredura completa de
-        // tags rola em segundo plano para não travar a janela na primeira vez.
-        let mut cached = cached_tracks();
-        if cached.is_empty() {
-            cached = Track::demo();
+        // Observar pastas grandes e varrer o disco ficam para depois da primeira
+        // tela: aqui só se lê o índice.
+        let mut tracks = crate::index::cached_tracks();
+        if tracks.is_empty() {
+            tracks = Track::demo();
         }
-        let demos = cached
+        let demos = tracks
             .first()
             .map(|t| t.id.starts_with("demo"))
             .unwrap_or(false);
 
-        // O dispositivo de áudio só é aberto quando a primeira faixa for
-        // carregada: evita travar a inicialização esperando o driver de áudio.
         let spectrum = vec![0.0; 84];
-        let library_tracks = cached.clone();
+        let library_tracks = tracks.clone();
         let recent_added = newest_tracks(&library_tracks, 8);
-
-        // A varredura completa de tags acontece em `reload_library()` abaixo,
-        // já em segundo plano, sem trazer a abertura.
         // Reabre na última faixa tocada. Se ela não estiver mais na biblioteca
         // (ou for do YouTube Music), entra na frente da fila em vez de ser
         // perdida.
-        let mut selected = if demos && cached.len() > 2 { 2 } else { 0 };
+        let mut selected = if demos && tracks.len() > 2 { 2 } else { 0 };
         if let Some(last) = settings.last_track.clone() {
-            match cached.iter().position(|t| t.id == last.id) {
+            match tracks.iter().position(|t| t.id == last.id) {
                 Some(pos) => selected = pos,
                 None => {
-                    cached.insert(0, last);
+                    tracks.insert(0, last);
                     selected = 0;
                 }
             }
@@ -304,45 +313,23 @@ impl VelqorApp {
         let (login_tx, login_rx) = channel();
         let yt = YtService::new();
         yt.send(YtCommand::CheckAuth);
-        let wallpaper = settings
-            .wallpaper
-            .as_deref()
-            .and_then(|path| Wallpaper::load(&cc.egui_ctx, path));
         let wallpaper_input = settings
             .wallpaper
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         let local_history = load_history();
-        let load_logo = |name: &str, bytes: &[u8]| {
-            let mut image = image::load_from_memory(bytes)
-                .expect("ícone embutido inválido")
-                .to_rgba8();
-            // A marca do cabeçalho vira branca (só o alfa importa) para poder
-            // ser tingida com a cor de destaque na hora de desenhar.
-            if name == "velqor-mark" {
-                for px in image.pixels_mut() {
-                    px.0[0] = 255;
-                    px.0[1] = 255;
-                    px.0[2] = 255;
-                }
-            }
-            let size = [image.width() as usize, image.height() as usize];
-            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-            cc.egui_ctx
-                .load_texture(name, pixels, egui::TextureOptions::LINEAR)
-        };
-        let logo_mark = load_logo("velqor-mark", include_bytes!("../assets/velqor-mark.png"));
-        let splash = Some(Splash::new());
+        let logo_mark = lifecycle::load_logo(ctx);
+        let splash = (settings.splash_mode != crate::model::SplashMode::Off).then(Splash::new);
 
         let mut app = Self {
             library_tracks,
             recent_added,
             playback: Playback {
-                track: cached.get(selected).cloned(),
+                track: tracks.get(selected).cloned(),
                 ..Playback::default()
             },
-            tracks: cached,
+            tracks,
             selected,
             audio: None,
             loaded_track: None,
@@ -368,7 +355,6 @@ impl VelqorApp {
             listen_clock: std::time::Instant::now(),
             counts_rx: None,
             library_rx: None,
-            library_loading: true,
             add_folder: String::new(),
             add_folder_focus: false,
             accent_hex: hex(settings.accent),
@@ -386,7 +372,6 @@ impl VelqorApp {
             resume_after_scrub: false,
             spectrum,
             wave: vec![0.0; 256],
-            wave_preview: vec![0.0; 256],
             spec_time: 0.0,
             duration_asked: HashSet::new(),
             duration_scan_at: 0.0,
@@ -394,7 +379,7 @@ impl VelqorApp {
             rng: 0x9e37_79b9_7f4a_7c15,
             page: Page::Home,
             back_page: Page::Home,
-            home_tracks: Vec::new(),
+            home_tracks: lifecycle::load_home(),
             liked_tracks: Vec::new(),
             remote_liked: crate::storage::load_liked_tracks(),
             dock: Dock::Queue,
@@ -442,7 +427,7 @@ impl VelqorApp {
             cover_backlog: std::collections::VecDeque::new(),
             stream_pending: None,
             streaming_track: None,
-            wallpaper,
+            wallpaper: None,
             wallpaper_started: 0.0,
             wallpaper_input,
             mpris: Mpris::start(),
@@ -476,39 +461,43 @@ impl VelqorApp {
             queue_drag: None,
             queue_drop: None,
             settings,
-            library_watcher,
+            library_watcher: None,
             pending_download: None,
+            tray,
+            to_tray: false,
+            quitting: false,
+            headless: false,
+            audio_tried: false,
+            home_refreshed: false,
+            wallpaper_rx: None,
+            watcher_rx: None,
+            applied_font: String::new(),
+            applied_scale: 1.0,
+            system_fonts: None,
+            fonts_rx: None,
+            glass_hex: String::new(),
+            text_hex: String::new(),
         };
         app.cache_startup();
-        // As curtidas guardadas da última sincronização já valem na abertura: sem
-        // isso o Início mostrava o estado vazio até a página Curtidas ser aberta.
-        app.refresh_liked();
         // Confere em segundo plano o que mudou nas pastas com o app fechado.
         app.reload_library();
+        app.watch_library();
         app
     }
 
-    fn theme(&self) -> Theme {
-        Theme::new(self.settings.accent, self.settings.background)
+    /// Ajustes que valem para o visual: com a janela de ajustes aberta, o
+    /// rascunho, para ver o resultado na hora.
+    pub(crate) fn look(&self) -> &AppSettings {
+        if self.settings_open {
+            &self.draft
+        } else {
+            &self.settings
+        }
     }
 
-    /// Vidro ativo: só quando o toggle está ligado E o modo de exibição é
-    /// Vidro ou Translúcido. No modo Sólido/Escuro não há vidro nos painéis.
-    fn glass_active(&self) -> bool {
-        let glass_on = if self.settings_open {
-            self.draft.glass
-        } else {
-            self.settings.glass
-        };
-        let display_mode = if self.settings_open {
-            self.draft.display_mode
-        } else {
-            self.settings.display_mode
-        };
-        glass_on && matches!(
-            display_mode,
-            DisplayMode::Glass | DisplayMode::Translucent
-        )
+    fn theme(&self) -> Theme {
+        let look = self.look();
+        Theme::new(look.accent, look.background)
     }
 }
 
@@ -535,27 +524,14 @@ impl eframe::App for VelqorApp {
         self.logic_saw_ui = self.ui_frames;
         if hidden {
             self.tick_hidden(ctx);
-        } else {
-            // A detecção acima atrasa uma chamada: a primeira `logic` depois que a
-            // janela some ainda parece "visível" e nenhum `ui` segue. Se o último
-            // `tick` agendou o repaint com atraso (FPS limitado), ninguém agendaria o
-            // próximo e `tick_hidden` nunca rodaria: o fim da faixa passava batido e a
-            // música parava até a janela voltar. Este repaint de reserva mantém a
-            // corrente; com a janela visível o `tick` agenda um bem menor e vale ele.
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        // Fechar minimiza: a música continua e a janela volta pela barra.
-        if self.settings.minimize_on_close
-            && ctx.input(|i| i.viewport().close_requested())
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-        }
+        self.handle_close(&ctx);
         self.ui_frames = self.ui_frames.wrapping_add(1);
+        self.apply_look(&ctx);
         let theme = self.theme();
         ui::scroll_style(&ctx, &theme);
         self.tick(&ctx);
@@ -568,25 +544,15 @@ impl eframe::App for VelqorApp {
         let p = &p;
         // A tela inicial só aparece depois que a animação de abertura termina
         // (inclusive o fade final).
+        // No fade final a interface já vai sendo desenhada por baixo.
         if let Some(a) = splash_alpha {
-            self.paint_splash(p, screen, &theme, a);
-            return;
+            if a >= 1.0 {
+                self.paint_splash(p, screen, &theme, a);
+                return;
+            }
         }
-        // Valores efetivos: quando os ajustes estão abertos, lê do rascunho
-        // (draft) para refletir mudanças em tempo real. Fora dos ajustes, lê
-        // dos settings salvos.
-        let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
-        let glass_on = self.glass_active();
-        let glass_color = if self.settings_open {
-            self.draft.glass_color
-        } else {
-            self.settings.glass_color
-        };
-        let glass_tint = if glass_on {
-            ui::rgb(glass_color)
-        } else {
-            theme.bg
-        };
+        let look = self.look().clone_look();
+        let glass_strength = look.glass_opacity.clamp(0.0, 1.0);
         if let Some(wallpaper) = &self.wallpaper {
             let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
             let (index, _) = wallpaper.frame_at(elapsed);
@@ -603,33 +569,26 @@ impl eframe::App for VelqorApp {
             };
             p.image(texture.id(), screen, uv, Color32::WHITE);
         }
-        // Fundo: sempre usa a cor de fundo definida pelo usuário.
-        // Em modo Sólido/Escuro o fundo fica opaco (alpha 255).
-        let bg_alpha = match self.settings.display_mode {
-            DisplayMode::Glass => {
-                if self.wallpaper.is_some() {
-                    if glass_on { (150.0 + glass_strength * 55.0) as u8 } else { 188 }
-                } else if glass_on {
-                    (glass_strength * 130.0) as u8
-                } else {
-                    255
-                }
-            }
-            DisplayMode::Solid => 255,
-            DisplayMode::Translucent => {
-                if self.wallpaper.is_some() { 170 } else { (glass_strength * 110.0 + 90.0) as u8 }
-            }
-            DisplayMode::Dark => 255,
+        let dim = look.wallpaper_dim.clamp(0.0, 1.0);
+        let bg_alpha = if self.wallpaper.is_some() {
+            (dim * 255.0) as u8
+        } else if look.glass {
+            (30.0 + glass_strength * 190.0) as u8
+        } else {
+            255
         };
-        p.rect_filled(screen, CornerRadius::same(0), alpha(theme.bg, bg_alpha));
+        let bg = match look.glass_color {
+            Some(c) if look.glass => mix(theme.bg, ui::rgb(c), 0.35),
+            _ => theme.bg,
+        };
+        p.rect_filled(screen, crate::ui::cr(0), alpha(bg, bg_alpha));
         p.circle_filled(
             Pos2::new(screen.right() - 100.0, screen.top()),
             380.0,
             alpha(theme.accent, 7),
         );
-        // Scrims de vidro: só quando o vidro está ativo (toggle ligado + modo
-        // Vidro ou Translúcido). Usam a cor do vidro selecionada.
-        if glass_on {
+        if look.glass {
+            // Soft scrims keep text readable without blurring the wallpaper.
             let bands = 10;
             for i in 0..bands {
                 let t = i as f32 / bands as f32;
@@ -638,15 +597,15 @@ impl eframe::App for VelqorApp {
                     Pos2::new(screen.right(), screen.top() + (i + 1) as f32 * 6.6 + 1.0),
                 );
                 let a = (45.0 * (1.0 - t) * glass_strength) as u8;
-                p.rect_filled(band, CornerRadius::same(0), alpha(glass_tint, a));
+                p.rect_filled(band, crate::ui::cr(0), alpha(theme.bg, a));
             }
             p.rect_filled(
                 Rect::from_min_max(
                     Pos2::new(screen.left(), screen.bottom() - 30.0),
                     screen.right_bottom(),
                 ),
-                CornerRadius::same(0),
-                alpha(glass_tint, (90.0 * glass_strength) as u8),
+                crate::ui::cr(0),
+                alpha(theme.bg, (90.0 * glass_strength) as u8),
             );
         }
 
@@ -671,7 +630,7 @@ impl eframe::App for VelqorApp {
             Pos2::new(screen.left() + CONTENT_X - 12.0, intro_top - 6.0),
             Pos2::new(screen.right() - RIGHT_PAD + 12.0, transport_top - 15.0),
         );
-        self.paint_shell(p, content_card, CornerRadius::same(16), &theme);
+        self.paint_shell(p, content_card, crate::ui::cr(16), &theme);
 
         self.draw_sidebar(ui, screen, transport_top - 14.0, &theme);
         self.draw_page_intro(ui, screen, intro_top, intro_h, &theme);
@@ -712,6 +671,11 @@ impl eframe::App for VelqorApp {
         }
         self.draw_context_menu(&ctx, &theme);
         self.draw_playlist_dialog(&ctx, &theme);
+
+        if let Some(a) = splash_alpha {
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("splash"));
+            self.paint_splash(&ctx.layer_painter(layer), screen, &theme, a);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -720,11 +684,10 @@ impl eframe::App for VelqorApp {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let c = ui::rgb(self.settings.background);
+        let look = self.look();
+        let c = ui::rgb(look.background);
         let [r, g, b, _] = c.to_normalized_gamma_f32();
-        // Respeita o estado efetivo do vidro (draft quando em ajustes, settings
-        // quando não), para não deixar a tela transparente em modo Sólido.
-        if self.glass_active() {
+        if look.glass {
             [r, g, b, 0.0]
         } else {
             [r, g, b, 1.0]

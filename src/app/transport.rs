@@ -13,7 +13,7 @@ impl VelqorApp {
         let cover_color = self.shell.cover;
         let colorful = self.shell.colorful;
         let buffering = self.is_buffering();
-        self.paint_shell(p, card, CornerRadius::same(18), theme);
+        self.paint_shell(p, card, crate::ui::cr(18), theme);
         let art = Rect::from_min_size(
             Pos2::new(rect.left() + 16.0, rect.top() + 16.0),
             Vec2::splat(84.0),
@@ -55,7 +55,7 @@ impl VelqorApp {
                     Pos2::new(x, card.bottom() - 6.0 - h),
                     Pos2::new(x + bar_w, card.bottom() - 6.0),
                 ),
-                CornerRadius::same(2),
+                crate::ui::cr(2),
                 alpha(colorful, a),
             );
         }
@@ -73,19 +73,19 @@ impl VelqorApp {
         };
         p.rect_filled(
             group.translate(Vec2::new(0.0, 3.0)).expand(1.0),
-            CornerRadius::same(14),
+            crate::ui::cr(14),
             Color32::from_black_alpha(group_alpha / 5),
         );
         p.rect(
             group,
-            CornerRadius::same(13),
+            crate::ui::cr(13),
             alpha(mix(theme.panel, cover_color, 0.10), group_alpha),
             Stroke::new(1.0, alpha(cover_color, 60)),
             StrokeKind::Inside,
         );
         p.rect_filled(
             art,
-            CornerRadius::same(11),
+            crate::ui::cr(11),
             mix(theme.panel_hi, cover_color, 0.12),
         );
         if let Some((texture, _)) = &cover {
@@ -97,7 +97,7 @@ impl VelqorApp {
             );
             p.rect_stroke(
                 art,
-                CornerRadius::same(11),
+                crate::ui::cr(11),
                 Stroke::new(1.0, alpha(cover_color, 100)),
                 StrokeKind::Inside,
             );
@@ -240,11 +240,11 @@ impl VelqorApp {
             theme.text,
             1.5,
         );
-        p.rect_filled(vol_bar, CornerRadius::same(2), alpha(theme.text, 58));
+        p.rect_filled(vol_bar, crate::ui::cr(2), alpha(theme.text, 58));
         let vw = vol_bar.width() * self.volume;
         p.rect_filled(
             Rect::from_min_size(vol_bar.min, Vec2::new(vw, 3.0)),
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             theme.accent,
         );
         p.circle_filled(
@@ -292,7 +292,7 @@ impl VelqorApp {
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         p.rect(
             lyr,
-            CornerRadius::same(11),
+            crate::ui::cr(11),
             alpha(theme.accent, if lyr_resp.hovered() { 56 } else { 26 }),
             Stroke::new(1.0, alpha(theme.accent, 96)),
             StrokeKind::Inside,
@@ -426,11 +426,11 @@ impl VelqorApp {
             Pos2::new(cx - bar_w * 0.5, rect.top() + 79.0),
             Vec2::new(bar_w, 3.0),
         );
-        p.rect_filled(bar, CornerRadius::same(2), alpha(theme.text, 58));
+        p.rect_filled(bar, crate::ui::cr(2), alpha(theme.text, 58));
         let progress = (self.playback.position / self.duration()).clamp(0.0, 1.0) as f32;
         p.rect_filled(
             Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, 3.0)),
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             theme.accent,
         );
         p.circle_filled(

@@ -2,6 +2,7 @@
 
 use crate::i18n::tr;
 use super::*;
+use super::lifecycle;
 
 impl VelqorApp {
 
@@ -24,21 +25,13 @@ impl VelqorApp {
             ));
             return;
         }
-        // O arquivo de cookies é só uma passagem de mão entre o helper de login e o
-        // app: vai numa pasta privada (0700), é gravado com 0600 e apagado assim que
-        // lido. Sobras de versões antigas (na pasta de config) também somem.
-        let login_dir = crate::ytmusic::data_dir().join("login");
-        let _ = std::fs::create_dir_all(&login_dir);
-        crate::storage::secure_dir(&login_dir);
-        let output = login_dir.join("youtube-login-cookies.txt");
+        let output = crate::storage::config_dir().join("youtube-login-cookies.txt");
         let _ = std::fs::remove_file(&output);
-        let _ = std::fs::remove_file(crate::storage::config_dir().join("youtube-login-cookies.txt"));
         let data_dir = dirs::data_dir()
             .unwrap_or_else(|| std::path::PathBuf::from("."))
             .join("velqor")
             .join("webview");
         let _ = std::fs::create_dir_all(&data_dir);
-        crate::storage::secure_dir(&data_dir);
         let tx = self.login_tx.clone();
         let output_clone = output.clone();
         self.login_pending = true;
@@ -60,24 +53,28 @@ impl VelqorApp {
                 if !status.success() && !output_clone.exists() {
                     return Err(tr("Login do Google cancelado ou falhou.").into());
                 }
-                let read = std::fs::read_to_string(&output_clone);
-                // Lido (ou não): o arquivo com os cookies não fica no disco.
-                let _ = std::fs::remove_file(&output_clone);
-                let cookies = read
+                let cookies = std::fs::read_to_string(&output_clone)
                     .map_err(|_| tr("Nenhum cookie foi capturado do login do Google.").to_string())?;
                 if cookies.trim().is_empty() {
                     return Err(tr("Nenhum cookie foi capturado do login do Google.").into());
                 }
                 Ok(cookies)
             })();
-            let _ = std::fs::remove_file(&output_clone);
             let _ = tx.send(result);
         });
     }
 
     pub(super) fn set_remote_tracks(&mut self, page: Page, tracks: Vec<Track>) {
         match page {
-            Page::Home => self.home_tracks = tracks.clone(),
+            Page::Home => {
+                self.home_tracks = tracks;
+                self.yt_loading = false;
+                // Não troca a fila embaixo do player.
+                if self.page == Page::Home && !self.playback.playing {
+                    self.tracks = self.home_tracks.clone();
+                }
+                return;
+            }
             Page::Liked => self.liked_tracks = tracks.clone(),
             Page::History => {
                 self.remote_history = tracks;
@@ -111,11 +108,11 @@ impl VelqorApp {
                     if ok && self.page != Page::Local {
                         self.load_page(self.page);
                     }
-                    // A conta é a dona das curtidas: busca já na abertura, senão o
-                    // Início (e o coração do player) só veriam curtidas depois que a
-                    // página Curtidas fosse aberta.
-                    if ok && self.page != Page::Liked {
-                        self.yt.send(YtCommand::LoadLiked);
+                    if ok && !std::mem::replace(&mut self.home_refreshed, true) {
+                        // Com o "Início" vazio, `load_page` já pediu.
+                        if self.page != Page::Home || !self.home_tracks.is_empty() {
+                            self.yt.send(YtCommand::LoadHome);
+                        }
                     }
                     // Curtidas que a versão antiga guardou só no app: manda uma vez
                     // para a conta, que passa a ser a dona delas.
@@ -262,7 +259,10 @@ impl VelqorApp {
                         self.suggest_artists = artists;
                     }
                 }
-                YtEvent::Home(tracks) => self.set_remote_tracks(Page::Home, tracks),
+                YtEvent::Home(tracks) => {
+                    lifecycle::save_home(&tracks);
+                    self.set_remote_tracks(Page::Home, tracks)
+                }
                 YtEvent::Liked(tracks) => {
                     self.remote_liked = tracks;
                     crate::storage::save_liked_tracks(&self.remote_liked);
@@ -564,6 +564,11 @@ impl VelqorApp {
         }
         // Decodificar e subir texturas em rajada congela a UI; instala no máximo
         // duas capas por frame e deixa o resto na fila.
+        // Sem janela não há onde pôr texturas: o pedido fica marcado como
+        // pendente (para não repetir) e é refeito quando a janela voltar.
+        if self.headless {
+            self.cover_backlog.clear();
+        }
         for _ in 0..4 {
             let Some((id, bitmap)) = self.cover_backlog.pop_front() else {
                 break;

@@ -271,7 +271,7 @@ impl VelqorApp {
                         };
                         p.rect(
                             rect,
-                            CornerRadius::same(10),
+                            crate::ui::cr(10),
                             fill,
                             Stroke::new(
                                 1.0,
@@ -289,7 +289,7 @@ impl VelqorApp {
                         );
                         p.rect(
                             thumb,
-                            CornerRadius::same(8),
+                            crate::ui::cr(8),
                             mix(theme.panel, item.color, 0.30),
                             Stroke::NONE,
                             StrokeKind::Inside,
@@ -424,7 +424,7 @@ impl VelqorApp {
                                             );
                                             p.rect(
                                                 art,
-                                                CornerRadius::same(10),
+                                                crate::ui::cr(10),
                                                 mix(theme.panel_hi, theme.accent, 0.16),
                                                 Stroke::NONE,
                                                 StrokeKind::Inside,
@@ -452,7 +452,7 @@ impl VelqorApp {
                                             if resp.hovered() {
                                                 p.rect_filled(
                                                     art,
-                                                    CornerRadius::same(10),
+                                                    crate::ui::cr(10),
                                                     Color32::from_black_alpha(60),
                                                 );
                                                 p.circle_filled(
@@ -478,7 +478,7 @@ impl VelqorApp {
                                                 TrackSource::Local => {
                                                     p.rect_filled(
                                                         badge,
-                                                        CornerRadius::same(6),
+                                                        crate::ui::cr(6),
                                                         Color32::from_black_alpha(160),
                                                     );
                                                     icon(
@@ -497,7 +497,7 @@ impl VelqorApp {
                                                     );
                                                     p.rect_filled(
                                                         yt,
-                                                        CornerRadius::same(5),
+                                                        crate::ui::cr(5),
                                                         Color32::from_rgb(238, 62, 62),
                                                     );
                                                     text_center(
@@ -630,7 +630,7 @@ impl VelqorApp {
                         ui::gradient(p, rect, c1, c2);
                         p.rect(
                             rect,
-                            CornerRadius::same(10),
+                            crate::ui::cr(10),
                             Color32::TRANSPARENT,
                             Stroke::new(
                                 1.0,
@@ -737,7 +737,7 @@ impl VelqorApp {
                             );
                             p.rect_filled(
                                 bg,
-                                CornerRadius::same(8),
+                                crate::ui::cr(8),
                                 if resp.hovered() {
                                     Color32::from_white_alpha(14)
                                 } else {
@@ -750,7 +750,7 @@ impl VelqorApp {
                             );
                             p.rect_filled(
                                 art,
-                                CornerRadius::same(7),
+                                crate::ui::cr(7),
                                 mix(theme.panel, theme.accent, 0.10),
                             );
                             match self.covers.get(&track.id) {

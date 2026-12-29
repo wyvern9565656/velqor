@@ -32,3 +32,4 @@ notify = "9.0.0"
 sha1 = "0.10.7"
 # 0.31 para casar com a versão que o `rookie` já usa (um só libsqlite3-sys).
 rusqlite = { version = "0.31", features = ["bundled"] }
+ksni = { version = "0.3", features = ["blocking"] }

@@ -1,7 +1,6 @@
 //! Controle de reprodução: carregar, tocar, pausar, avançar, buscar posição.
 
 use crate::i18n::tr;
-use crate::model::AudioEffect;
 use super::*;
 
 impl VelqorApp {
@@ -81,7 +80,20 @@ impl VelqorApp {
         }
     }
 
+    /// Abre a saída de áudio na primeira vez que for preciso.
+    pub(super) fn ensure_audio(&mut self) {
+        if std::mem::replace(&mut self.audio_tried, true) {
+            return;
+        }
+        self.audio = AudioPlayer::new();
+        if let Some(a) = &self.audio {
+            a.volume(self.volume);
+            a.set_eq(&self.settings);
+        }
+    }
+
     pub(crate) fn ensure_loaded(&mut self) {
+        self.ensure_audio();
         let Some(track) = self.current().cloned() else {
             return;
         };
@@ -101,51 +113,10 @@ impl VelqorApp {
         }
         self.loaded_track = Some(track.id.clone());
         self.cache_touch(&track);
-        // Inicializa o dispositivo de áudio só quando necessário (abertura rápida).
-        let audio_init = self.audio.is_none();
-        if audio_init {
-            if let Some(a) = AudioPlayer::new() {
-                a.volume(self.volume);
-                a.set_eq(
-                    self.settings.eq_enabled,
-                    self.settings.eq_gains,
-                    self.settings.normalize,
-                );
-                self.audio = Some(a);
-            }
-        }
         if let Some(audio) = &mut self.audio {
             if audio.load(&track.path) {
                 audio.volume(self.volume);
-                // Efeito especial: slowed reduz a velocidade; reverb é ligado/desligado;
-                // bass boost aplica uma curva de equalização dedicada.
-                let (speed, reverb_on, eq_gains) = match self.settings.audio_effect {
-                    AudioEffect::None => (self.settings.playback_speed, false, None),
-                    AudioEffect::BassBoost => (
-                        self.settings.playback_speed,
-                        false,
-                        Some(crate::eq::BASS_BOOST_GAINS),
-                    ),
-                    AudioEffect::Slowed => (0.8, false, None),
-                    AudioEffect::Reverb => (self.settings.playback_speed, true, None),
-                    AudioEffect::SlowedReverb => (0.8, true, None),
-                };
-                audio.set_speed(speed);
-                let rp = if reverb_on {
-                    crate::dsp::ReverbParams::preset_heavy()
-                } else {
-                    crate::dsp::ReverbParams::default()
-                };
-                audio.set_reverb(rp.enabled, rp.room_size, rp.damp, rp.mix, rp.wet_level);
-                if let Some(gains) = eq_gains {
-                    audio.set_eq(true, gains, self.settings.normalize);
-                } else {
-                    audio.set_eq(
-                        self.settings.eq_enabled,
-                        self.settings.eq_gains,
-                        self.settings.normalize,
-                    );
-                }
+                audio.set_speed(self.settings.playback_speed);
                 if self.playback.playing {
                     audio.play();
                 } else {
@@ -581,6 +552,7 @@ impl VelqorApp {
         self.yt.send(YtCommand::Stream {
             video_id,
             path: track.path.clone(),
+            quality: self.settings.audio_quality,
         });
         self.set_status(tr("Baixando áudio do YouTube…"));
     }

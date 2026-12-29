@@ -140,7 +140,7 @@ impl VelqorApp {
                             let p = ui.painter();
                             p.rect_filled(
                                 bg,
-                                egui::CornerRadius::same(12),
+                                crate::ui::cr(12),
                                 if resp.hovered() {
                                     Color32::from_white_alpha(12)
                                 } else {
@@ -245,7 +245,7 @@ impl VelqorApp {
                                 if del_resp.hovered() {
                                     p.rect_filled(
                                         del,
-                                        egui::CornerRadius::same(7),
+                                        crate::ui::cr(7),
                                         Color32::from_white_alpha(18),
                                     );
                                 }
@@ -463,7 +463,7 @@ impl VelqorApp {
                     .fill(Color32::from_rgb(25, 25, 33))
                     .stroke(egui::Stroke::new(1.0, theme.border))
                     .inner_margin(egui::Margin::same(14))
-                    .corner_radius(egui::CornerRadius::same(12))
+                    .corner_radius(crate::ui::cr(12))
                     .show(ui, |ui| {
                         ui.set_width(size.x - 28.0);
                         ui.label(
@@ -583,7 +583,7 @@ fn paint_mosaic(
 ) {
     p.rect_filled(
         rect,
-        egui::CornerRadius::same(9),
+        crate::ui::cr(9),
         ui::mix(theme.panel, theme.accent, 0.18),
     );
     let have: Vec<&CoverArt> = tracks
@@ -627,7 +627,7 @@ fn paint_mosaic(
     // Com 1 a 3 capas a grade 2x2 fica manca: usa só a primeira, inteira.
     if tracks.len() < 4 {
         if let Some(c) = have.first() {
-            p.rect_filled(rect, egui::CornerRadius::same(9), theme.panel);
+            p.rect_filled(rect, crate::ui::cr(9), theme.panel);
             p.image(
                 c.texture.id(),
                 rect,
@@ -638,7 +638,7 @@ fn paint_mosaic(
     }
     p.rect_stroke(
         rect,
-        egui::CornerRadius::same(9),
+        crate::ui::cr(9),
         egui::Stroke::new(1.0, Color32::from_white_alpha(22)),
         egui::StrokeKind::Inside,
     );

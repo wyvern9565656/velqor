@@ -1,5 +1,5 @@
 use eframe::egui;
-use eframe::egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use eframe::egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use crate::app::{CONTENT_X, CoverArt, RIGHT_PAD};
@@ -49,7 +49,7 @@ pub fn paint_cover(
 ) {
     p.rect(
         rect,
-        CornerRadius::same(12),
+        crate::ui::cr(12),
         mix(theme.bg, [255, 255, 255], 0.055),
         Stroke::new(1.0, theme.border_soft),
         StrokeKind::Inside,
@@ -64,7 +64,7 @@ pub fn paint_cover(
         );
         p.rect_stroke(
             rect,
-            CornerRadius::same(12),
+            crate::ui::cr(12),
             Stroke::new(1.0, alpha(cover.color, 100)),
             StrokeKind::Inside,
         );
@@ -111,7 +111,7 @@ pub fn paint_media_cards(
         let art = Rect::from_min_size(rect.min, Vec2::splat(CARD));
         paint_cover(&p, art, covers.get(cache_id), theme, Icon::Music);
         if resp.hovered() {
-            p.rect_filled(art, CornerRadius::same(12), Color32::from_black_alpha(110));
+            p.rect_filled(art, crate::ui::cr(12), Color32::from_black_alpha(110));
             p.circle_filled(art.center(), 18.0, theme.accent);
             icon(
                 &p,
@@ -154,7 +154,7 @@ fn shimmer(x_norm: f32, time: f64) -> Color32 {
 
 fn skel(p: &egui::Painter, rect: Rect, radius: u8, left: f32, width: f32, time: f64) {
     let x = ((rect.center().x - left) / width.max(1.0)).clamp(0.0, 1.0);
-    p.rect_filled(rect, CornerRadius::same(radius), shimmer(x, time));
+    p.rect_filled(rect, crate::ui::cr(radius), shimmer(x, time));
 }
 
 /// Esqueleto da busca: cabeçalho com spinner, uma fileira de cartões e linhas de

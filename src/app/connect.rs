@@ -8,11 +8,11 @@ impl VelqorApp {
     pub(super) fn draw_connect(&mut self, ui: &mut Ui, screen: Rect, theme: &Theme) {
         let p = ui.painter().clone();
         let p = &p;
-        p.rect_filled(screen, CornerRadius::same(0), theme.overlay);
+        p.rect_filled(screen, crate::ui::cr(0), theme.overlay);
         let modal = Rect::from_center_size(screen.center(), Vec2::new(590.0, 416.0));
         p.rect(
             modal,
-            CornerRadius::same(14),
+            crate::ui::cr(14),
             theme.panel,
             Stroke::new(1.0, theme.border),
             StrokeKind::Inside,
@@ -137,7 +137,7 @@ impl VelqorApp {
             Rect::from_min_size(Pos2::new(body.left(), y), Vec2::new(body.width(), 116.0));
         p.rect(
             edit_rect,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             mix(theme.bg, [0, 0, 0], 0.12),
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -212,6 +212,7 @@ impl VelqorApp {
                 self.yt_connected = Some(false);
                 self.tracks.clear();
                 self.home_tracks.clear();
+                super::lifecycle::save_home(&[]);
                 self.liked_tracks.clear();
                 self.remote_history.clear();
                 self.refresh_history();

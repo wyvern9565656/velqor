@@ -49,7 +49,7 @@ impl VelqorApp {
 
         p.rect(
             gear,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             theme.panel,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -70,7 +70,7 @@ impl VelqorApp {
         );
         ui.painter().rect(
             search,
-            CornerRadius::same(10),
+            crate::ui::cr(10),
             mix(theme.panel, [255, 255, 255], 0.012),
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -82,7 +82,7 @@ impl VelqorApp {
         );
         p.rect(
             key,
-            CornerRadius::same(6),
+            crate::ui::cr(6),
             theme.panel,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -120,10 +120,10 @@ impl VelqorApp {
         );
         if self.search.is_empty() {
             let hint = match self.page {
-                Page::Liked => tr("Pesquisar nas suas Curtidas"),
-                Page::Offline => tr("Pesquisar no Offline"),
-                Page::History => tr("Pesquisar no Histórico"),
-                Page::Local => tr("Buscar local · Enter busca no YouTube Music"),
+                Page::Local => tr("Buscar na biblioteca"),
+                Page::Liked => tr("Buscar nas curtidas"),
+                Page::Offline => tr("Buscar nas músicas offline"),
+                Page::History => tr("Buscar no histórico"),
                 _ => tr("Buscar músicas, artistas, álbuns, playlists"),
             };
             text(
@@ -172,6 +172,15 @@ impl VelqorApp {
                 self.suggest_open = true;
                 self.search_focus = true;
             }
+        }
+        // Nas listas próprias a busca só filtra a página: nada vai ao YouTube.
+        let local_filter = super::navigation::searches_in_page(self.page);
+        if local_filter {
+            self.suggest_open = false;
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && resp.lost_focus() {
+                self.search.clear();
+            }
+            return;
         }
         if resp.changed() {
             self.suggest_changed_at = self.spec_time;
@@ -279,7 +288,7 @@ impl VelqorApp {
                     egui::Frame::NONE
                         .fill(theme.panel)
                         .stroke(Stroke::new(1.0, theme.border_soft))
-                        .corner_radius(CornerRadius::same(12))
+                        .corner_radius(crate::ui::cr(12))
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_width(dd_w - 12.0);

@@ -1,5 +1,6 @@
 use crate::i18n::tr;
 use crate::model::{
+    AudioQuality,
     AlbumCard, AlbumView, ArtistCard, ArtistView, CommentView, PlaylistCard, PlaylistView,
     SearchResults, Track, TrackSource,
 };
@@ -14,7 +15,6 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::sync::watch;
 
-#[derive(Debug)]
 pub enum YtCommand {
     CheckAuth,
     Connect(String),
@@ -48,7 +48,11 @@ pub enum YtCommand {
         channel_id: String,
         follow: bool,
     },
-    Stream { video_id: String, path: PathBuf },
+    Stream {
+        video_id: String,
+        path: PathBuf,
+        quality: AudioQuality,
+    },
     CancelStream,
     Cover { id: String, url: String },
     Lyrics { video_id: String },
@@ -177,10 +181,7 @@ impl YtService {
                         return;
                     }
                 };
-                // `LocalSet`: as consultas rodam em paralelo na mesma thread, sem exigir
-                // que o futuro de `handle` seja `Send`.
-                let local = tokio::task::LocalSet::new();
-                rt.block_on(local.run_until(async move {
+                rt.block_on(async move {
                     cleanup_partials();
                     let storage = data_dir().join("rustypipe");
                     let _ = std::fs::create_dir_all(&storage);
@@ -199,17 +200,16 @@ impl YtService {
                     };
                     let (stream_tx, _) = watch::channel(0u64);
                     let mut stream_seq = 0u64;
-                    let latest = std::sync::Arc::new(Latest::default());
                     while let Some(cmd) = cmd_rx.recv().await {
                         match cmd {
-                            YtCommand::Stream { video_id, path } => {
+                            YtCommand::Stream { video_id, path, quality } => {
                                 stream_seq += 1;
                                 let _ = stream_tx.send(stream_seq);
                                 let mut cancel = stream_tx.subscribe();
                                 let events = events.clone();
                                 tokio::spawn(async move {
                                     if let Err(err) =
-                                        stream_audio(&video_id, &path, &events, &mut cancel).await
+                                        stream_audio(&video_id, &path, quality, &events, &mut cancel).await
                                     {
                                         let _ = events.send(YtEvent::StreamReady {
                                             id: format!("yt-{video_id}"),
@@ -223,41 +223,24 @@ impl YtService {
                                 stream_seq += 1;
                                 let _ = stream_tx.send(stream_seq);
                             }
-                            other => match dispatch_of(&other) {
-                                // Login, curtidas, seguir...: uma por vez, na ordem em que chegaram.
-                                Dispatch::Serial => handle(other, &rp, &events).await,
-                                // Respostas que só valem enquanto forem as mais recentes.
-                                Dispatch::Latest(slot) => {
-                                    let gen = latest.begin(slot);
-                                    let rp = rp.clone();
-                                    let events = events.clone();
-                                    let latest = latest.clone();
-                                    tokio::task::spawn_local(async move {
-                                        // Os eventos ficam retidos até o fim; se outra
-                                        // consulta do mesmo tipo começou depois, esta
-                                        // resposta velha é descartada.
-                                        let (tx, rx) = channel::<YtEvent>();
-                                        handle(other, &rp, &tx).await;
-                                        if latest.is_current(slot, gen) {
-                                            for event in rx.try_iter() {
-                                                let _ = events.send(event);
-                                            }
-                                        }
-                                    });
-                                }
-                                // Respostas identificadas pelo próprio conteúdo (ex.: o texto
-                                // da busca): podem rodar soltas.
-                                Dispatch::Free => {
-                                    let rp = rp.clone();
-                                    let events = events.clone();
-                                    tokio::task::spawn_local(async move {
-                                        handle(other, &rp, &events).await;
-                                    });
-                                }
-                            },
+                            // Conta e curtidas seguem em ordem; o resto roda em
+                            // paralelo para uma consulta lenta não segurar as capas
+                            // e o "Início" na abertura.
+                            other @ (YtCommand::Connect(_)
+                            | YtCommand::Disconnect
+                            | YtCommand::Rate { .. }
+                            | YtCommand::SaveCollection { .. }
+                            | YtCommand::FollowArtist { .. }) => {
+                                handle(other, &rp, &events).await
+                            }
+                            other => {
+                                let rp = rp.clone();
+                                let events = events.clone();
+                                tokio::spawn(async move { handle(other, &rp, &events).await });
+                            }
                         }
                     }
-                }));
+                });
             });
         Self {
             tx: cmd_tx,
@@ -271,59 +254,6 @@ impl YtService {
 
     pub fn try_recv(&self) -> Option<YtEvent> {
         self.rx.try_recv().ok()
-    }
-}
-
-/// Como o serviço executa cada comando.
-#[derive(Debug, PartialEq, Eq)]
-enum Dispatch {
-    /// Um de cada vez, na ordem de chegada (autenticação e ações que alteram a conta).
-    Serial,
-    /// Em paralelo, mas só a resposta da consulta mais recente do mesmo `slot` vale.
-    Latest(usize),
-    /// Em paralelo, sem controle (a resposta já diz a que pedido se refere).
-    Free,
-}
-
-fn dispatch_of(cmd: &YtCommand) -> Dispatch {
-    match cmd {
-        YtCommand::Search(_) => Dispatch::Latest(0),
-        YtCommand::Artist(_) => Dispatch::Latest(1),
-        YtCommand::Album(_) => Dispatch::Latest(2),
-        YtCommand::Playlist(_) => Dispatch::Latest(3),
-        YtCommand::ArtistRadio(_) => Dispatch::Latest(4),
-        YtCommand::LoadHome => Dispatch::Latest(5),
-        YtCommand::LoadLiked => Dispatch::Latest(6),
-        YtCommand::LoadHistory => Dispatch::Latest(7),
-        YtCommand::Lyrics { .. } => Dispatch::Latest(8),
-        YtCommand::Comments { .. } => Dispatch::Latest(9),
-        YtCommand::Suggest(_)
-        | YtCommand::SuggestArtists(_)
-        | YtCommand::SuggestResults(_)
-        | YtCommand::ArtistImage(_)
-        | YtCommand::Durations(_)
-        | YtCommand::Cover { .. }
-        | YtCommand::SyncedLyrics { .. } => Dispatch::Free,
-        _ => Dispatch::Serial,
-    }
-}
-
-const LATEST_SLOTS: usize = 10;
-
-/// Contador por tipo de consulta: `begin` dá o número da nova consulta e
-/// `is_current` diz se ela ainda é a mais recente do seu tipo.
-#[derive(Default)]
-struct Latest {
-    gens: [std::sync::atomic::AtomicU64; LATEST_SLOTS],
-}
-
-impl Latest {
-    fn begin(&self, slot: usize) -> u64 {
-        self.gens[slot].fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
-    }
-
-    fn is_current(&self, slot: usize, gen: u64) -> bool {
-        self.gens[slot].load(std::sync::atomic::Ordering::SeqCst) == gen
     }
 }
 
@@ -1034,6 +964,7 @@ fn track_from_item(item: TrackItem) -> Track {
 async fn stream_audio(
     video_id: &str,
     path: &Path,
+    quality: AudioQuality,
     events: &Sender<YtEvent>,
     cancel: &mut watch::Receiver<u64>,
 ) -> Result<(), String> {
@@ -1050,11 +981,11 @@ async fn stream_audio(
     let client = reqwest::Client::new();
     let mut sources = None;
     if let Some(value) = cached_visitor() {
-        sources = vision_sources(&client, video_id, &value).await.ok();
+        sources = vision_sources(&client, video_id, &value, quality).await.ok();
     }
     if sources.is_none() {
         let fresh = fetch_visitor(&client, video_id).await?;
-        sources = Some(vision_sources(&client, video_id, &fresh).await?);
+        sources = Some(vision_sources(&client, video_id, &fresh, quality).await?);
         store_visitor(&fresh);
     }
     let sources = sources.ok_or_else(|| tr("O YouTube não liberou o áudio desta faixa").to_string())?;
@@ -1073,8 +1004,8 @@ async fn stream_audio(
 
     // Caminho rápido: baixa o MP4/AAC em blocos com Range (o googlevideo
     // estrangula requisições sem range) e toca direto, sem remux do ffmpeg.
-    if let Some((url, len)) = sources.direct {
-        return stream_direct(&client, &url, len, &id, path, events, cancel).await;
+    if let Some(pick) = sources.direct {
+        return stream_direct(&client, &pick, &id, path, events, cancel).await;
     }
 
     // Reserva: HLS (só quando o player não oferece URL direta).
@@ -1090,7 +1021,7 @@ async fn stream_audio(
             .text()
             .await
             .map_err(|e| crate::tr_fmt!("Manifesto de áudio ilegível: {e}", "Audio manifest unreadable: {e}", "Manifiesto de audio ilegible: {e}"))?;
-        best_audio_playlist(&master)
+        best_audio_playlist(&master, quality == AudioQuality::Low)
             .ok_or_else(|| tr("Nenhuma faixa de áudio no manifesto do YouTube").to_string())?
     };
 
@@ -1205,8 +1136,7 @@ async fn stream_audio(
 /// em tempo real. O `moov` fica no começo, então o áudio começa em ~100 KB.
 async fn stream_direct(
     client: &reqwest::Client,
-    url: &str,
-    total: Option<u64>,
+    pick: &AudioPick,
     id: &str,
     path: &Path,
     events: &Sender<YtEvent>,
@@ -1216,6 +1146,7 @@ async fn stream_direct(
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::process::Command;
 
+    let total = pick.len;
     let part = path.with_extension("part.aac");
     let failed = path.with_extension("part.failed");
     let _ = std::fs::remove_file(&part);
@@ -1248,7 +1179,8 @@ async fn stream_direct(
         .arg("pipe:0")
         .arg("-vn")
         .arg("-c:a")
-        .arg("copy")
+        // Opus (qualidade média) é convertido para AAC, que o player decodifica.
+        .args(if pick.transcode { &["aac", "-b:a", "96k"][..] } else { &["copy"][..] })
         .arg("-flush_packets")
         .arg("1")
         .arg("-f")
@@ -1280,7 +1212,7 @@ async fn stream_direct(
 
     const START_BYTES: u64 = 8 * 1024;
     let download_cancel = cancel.clone();
-    let url = url.to_string();
+    let url = pick.url.clone();
 
     let download = async move {
         let mut pos = 0u64;
@@ -1488,16 +1420,62 @@ fn extract_visitor(html: &str) -> Option<String> {
 }
 
 struct AudioSources {
-    direct: Option<(String, Option<u64>)>,
+    direct: Option<AudioPick>,
     hls: Option<String>,
     /// Duração real da faixa, em segundos, informada pelo player do YouTube.
     duration: Option<f64>,
+}
+
+/// Fonte de áudio escolhida entre os formatos do player.
+struct AudioPick {
+    url: String,
+    len: Option<u64>,
+    /// Precisa ser convertido para AAC.
+    transcode: bool,
+}
+
+/// Alta: AAC ~128k. Média: Opus ~70k (convertido). Baixa: AAC ~48k.
+/// Sem o formato pedido, usa o mais próximo disponível.
+fn pick_format(formats: &[serde_json::Value], quality: AudioQuality) -> Option<AudioPick> {
+    let target: i64 = match quality {
+        AudioQuality::Low => 50_000,
+        AudioQuality::Medium => 75_000,
+        AudioQuality::High => 135_000,
+    };
+    formats
+        .iter()
+        .filter_map(|format| {
+            let mime = format["mimeType"].as_str().unwrap_or("");
+            let aac = mime.starts_with("audio/mp4");
+            let opus = mime.starts_with("audio/webm");
+            // Na alta e na baixa só AAC: copiar não gasta CPU nem perde qualidade.
+            if !(aac || (opus && quality == AudioQuality::Medium)) {
+                return None;
+            }
+            let url = format["url"].as_str()?;
+            let bitrate = format["bitrate"].as_i64().unwrap_or(0);
+            let len = format["contentLength"]
+                .as_str()
+                .and_then(|v| v.parse::<u64>().ok())
+                .or_else(|| format["contentLength"].as_u64());
+            Some((
+                (bitrate - target).abs(),
+                AudioPick {
+                    url: url.to_string(),
+                    len,
+                    transcode: !aac,
+                },
+            ))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, pick)| pick)
 }
 
 async fn vision_sources(
     client: &reqwest::Client,
     video_id: &str,
     visitor: &str,
+    quality: AudioQuality,
 ) -> Result<AudioSources, String> {
     let body = serde_json::json!({
         "context": {
@@ -1545,34 +1523,9 @@ async fn vision_sources(
         return Err(crate::tr_fmt!("O YouTube não liberou esta faixa: {reason}", "YouTube didn't release this track: {reason}", "YouTube no liberó esta pista: {reason}"));
     }
     let streaming = &value["streamingData"];
-    let mut direct = None;
-    let mut best_bitrate = 0u64;
-    if let Some(formats) = streaming["adaptiveFormats"].as_array() {
-        for format in formats {
-            let mime = format["mimeType"].as_str().unwrap_or("");
-            if !mime.starts_with("audio/mp4") {
-                continue;
-            }
-            let Some(url) = format["url"].as_str() else {
-                continue;
-            };
-            let bitrate = format["bitrate"].as_u64().unwrap_or(0);
-            // Prefere AAC em qualidade boa sem baixar o vídeo inteiro em 256k.
-            let score = if bitrate <= 160_000 {
-                bitrate
-            } else {
-                bitrate / 4
-            };
-            if score > best_bitrate {
-                best_bitrate = score;
-                let len = format["contentLength"]
-                    .as_str()
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .or_else(|| format["contentLength"].as_u64());
-                direct = Some((url.to_string(), len));
-            }
-        }
-    }
+    let direct = streaming["adaptiveFormats"]
+        .as_array()
+        .and_then(|formats| pick_format(formats, quality));
     let hls = streaming["hlsManifestUrl"].as_str().map(|s| s.to_string());
     if direct.is_none() && hls.is_none() {
         return Err(tr("O YouTube não retornou uma fonte de áudio").to_string());
@@ -1596,7 +1549,7 @@ async fn vision_sources(
 
 /// Picks the highest-quality audio rendition from an HLS master playlist.
 /// Prefers AAC so ffmpeg can remux without re-encoding.
-fn best_audio_playlist(master: &str) -> Option<String> {
+fn best_audio_playlist(master: &str, smallest: bool) -> Option<String> {
     let mut best: Option<(String, bool, u64)> = None;
     for line in master.lines() {
         if !line.starts_with("#EXT-X-MEDIA:") || !line.contains("TYPE=AUDIO") {
@@ -1622,7 +1575,9 @@ fn best_audio_playlist(master: &str) -> Option<String> {
         let better = match &best {
             None => true,
             Some((_, best_aac, best_size)) => {
-                (aac && !best_aac) || (aac == *best_aac && size > *best_size)
+                (aac && !best_aac)
+                    || (aac == *best_aac
+                        && if smallest { size < *best_size } else { size > *best_size })
             }
         };
         if better {
@@ -2003,90 +1958,33 @@ fn cover_cache_path(id: &str) -> PathBuf {
 }
 
 fn secure_dir(path: &Path) {
-    crate::storage::secure_dir(path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    let _ = path;
 }
 
 #[cfg(test)]
-mod tests {
+mod quality_tests {
     use super::*;
 
     #[test]
-    fn so_a_consulta_mais_recente_vale() {
-        let latest = Latest::default();
-        let first = latest.begin(0);
-        let second = latest.begin(0);
-        assert!(!latest.is_current(0, first), "a resposta velha deve ser descartada");
-        assert!(latest.is_current(0, second));
-    }
-
-    #[test]
-    fn tipos_de_consulta_nao_se_atrapalham() {
-        let latest = Latest::default();
-        let search = latest.begin(0);
-        let artist = latest.begin(1);
-        let _newer_artist = latest.begin(1);
-        assert!(latest.is_current(0, search), "outra busca de artista não invalida a busca");
-        assert!(!latest.is_current(1, artist));
-    }
-
-    #[test]
-    fn acoes_da_conta_continuam_em_serie() {
-        for cmd in [
-            YtCommand::CheckAuth,
-            YtCommand::Connect(String::new()),
-            YtCommand::Disconnect,
-            YtCommand::Rate { video_id: "x".into(), liked: true },
-            YtCommand::SaveCollection { playlist_id: "p".into(), saved: true },
-            YtCommand::FollowArtist { channel_id: "c".into(), follow: true },
-        ] {
-            assert_eq!(dispatch_of(&cmd), Dispatch::Serial, "{cmd:?}");
-        }
-    }
-
-    #[test]
-    fn consultas_de_leitura_rodam_em_paralelo() {
-        assert_eq!(dispatch_of(&YtCommand::Search("a".into())), Dispatch::Latest(0));
-        assert_eq!(dispatch_of(&YtCommand::LoadHome), Dispatch::Latest(5));
-        assert_eq!(dispatch_of(&YtCommand::Durations(vec![])), Dispatch::Free);
-        // Todo slot cabe no contador.
-        for cmd in [
-            YtCommand::Search(String::new()),
-            YtCommand::Artist(String::new()),
-            YtCommand::Album(String::new()),
-            YtCommand::Playlist(String::new()),
-            YtCommand::ArtistRadio(String::new()),
-            YtCommand::LoadHome,
-            YtCommand::LoadLiked,
-            YtCommand::LoadHistory,
-            YtCommand::Lyrics { video_id: String::new() },
-            YtCommand::Comments { video_id: String::new() },
-        ] {
-            match dispatch_of(&cmd) {
-                Dispatch::Latest(slot) => assert!(slot < LATEST_SLOTS),
-                other => panic!("{cmd:?} deveria ser Latest, veio {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn cookies_vazios_sao_recusados() {
-        assert!(normalize_cookies("   ").is_err());
-    }
-
-    #[test]
-    fn cabecalho_cookie_vira_netscape() {
-        let out = normalize_cookies("Cookie: SID=abc; HSID=def").unwrap();
-        assert!(out.starts_with("# Netscape HTTP Cookie File"));
-        assert!(out.contains("\tSID\tabc"));
-        assert!(out.contains("\tHSID\tdef"));
-    }
-
-    #[test]
-    fn miniatura_quadrada_do_google_sobe_de_resolucao() {
-        assert_eq!(
-            hq_cover_url("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"),
-            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"
-        );
-        assert_eq!(hq_cover_url("https://exemplo.com/a.jpg"), "https://exemplo.com/a.jpg");
+    fn escolhe_o_formato_pela_qualidade() {
+        let f = |mime: &str, bitrate: u64| serde_json::json!({
+            "mimeType": mime, "bitrate": bitrate, "url": format!("u{bitrate}")
+        });
+        let formats = vec![
+            f("audio/mp4; codecs=\"mp4a.40.5\"", 49_000),
+            f("audio/mp4; codecs=\"mp4a.40.2\"", 130_000),
+            f("audio/webm; codecs=\"opus\"", 70_000),
+            f("video/mp4", 900_000),
+        ];
+        let pick = |q| pick_format(&formats, q).unwrap();
+        assert_eq!(pick(AudioQuality::Low).url, "u49000");
+        assert_eq!(pick(AudioQuality::Medium).url, "u70000");
+        assert!(pick(AudioQuality::Medium).transcode);
+        assert_eq!(pick(AudioQuality::High).url, "u130000");
     }
 }

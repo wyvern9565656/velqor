@@ -20,7 +20,7 @@ impl VelqorApp {
             let selected = lang == current;
             p.rect(
                 row,
-                CornerRadius::same(12),
+                crate::ui::cr(12),
                 if selected {
                     alpha(theme.accent, 28)
                 } else if resp.hovered() {

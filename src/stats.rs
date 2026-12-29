@@ -8,7 +8,7 @@ use crate::storage::config_dir;
 use crate::ui::{self, alpha, text, text_center, text_right, Theme, Weight};
 use crate::ytmusic::YtCommand;
 use eframe::egui::{
-    self, epaint, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    self, epaint, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -124,13 +124,23 @@ struct Summary {
     tracks: usize,
 }
 
-/// Devolve apenas o primeiro artista quando a string traz vários (ex.: "A, B").
-fn first_artist(artist: &str) -> String {
-    artist
-        .split(',')
-        .next()
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| artist.to_string())
+/// Só o primeiro artista de um crédito com vários ("A, B", "A feat. B").
+/// "&" e "x" ficam de fora de propósito: fazem parte de muitos nomes de duplas
+/// e bandas ("Jorge & Mateus").
+pub fn primary_artist(credit: &str) -> &str {
+    let mut end = credit.len();
+    let lower = credit.to_ascii_lowercase();
+    for sep in [",", ";", " / ", " feat. ", " feat ", " ft. ", " ft ", " featuring ", " (feat", " (ft"] {
+        if let Some(i) = lower.find(sep) {
+            end = end.min(i);
+        }
+    }
+    let first = credit[..end].trim();
+    if first.is_empty() {
+        credit.trim()
+    } else {
+        first
+    }
 }
 
 fn aggregate(events: &[PlayEvent], period: Period, kind: Kind) -> (Vec<Item>, Summary) {
@@ -147,18 +157,16 @@ fn aggregate(events: &[PlayEvent], period: Period, kind: Kind) -> (Vec<Item>, Su
     for e in events.iter().filter(|e| e.ts >= since) {
         sum.secs += e.secs as f64;
         sum.plays += 1;
-        artists.insert(first_artist(&e.artist).to_lowercase());
+        let artist = primary_artist(&e.artist);
+        artists.insert(artist.to_lowercase());
         tracks.insert(e.id.clone());
         let (key, label, sub) = match kind {
-            Kind::Artists => {
-                let a = first_artist(&e.artist);
-                (a.to_lowercase(), a, String::new())
-            },
+            Kind::Artists => (artist.to_lowercase(), artist.to_string(), String::new()),
             Kind::Tracks => (e.id.clone(), e.title.clone(), e.artist.clone()),
             Kind::Albums => (
-                format!("{}|{}", e.album.to_lowercase(), e.artist.to_lowercase()),
+                format!("{}|{}", e.album.to_lowercase(), artist.to_lowercase()),
                 if e.album.is_empty() { tr("Sem álbum").to_string() } else { e.album.clone() },
-                e.artist.clone(),
+                artist.to_string(),
             ),
         };
         let item = map.entry(key).or_insert_with(|| Item {
@@ -304,7 +312,7 @@ fn bar_chart(
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(12),
+        crate::ui::cr(12),
         Color32::from_black_alpha(46),
         Stroke::new(1.0, theme.border_soft),
         StrokeKind::Inside,
@@ -344,7 +352,7 @@ fn bar_chart(
         } else {
             alpha(theme.accent, 110)
         };
-        p.rect_filled(r, CornerRadius::same(2), col);
+        p.rect_filled(r, crate::ui::cr(2), col);
     }
     for (i, label) in axis {
         let x = bars.left() + *i as f32 * (bw + gap) + bw * 0.5;
@@ -364,7 +372,7 @@ fn chip(ui: &mut Ui, rect: Rect, label: &str, active: bool, theme: &Theme, salt:
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(9),
+        crate::ui::cr(9),
         if active {
             alpha(theme.accent, 40)
         } else if resp.hovered() {
@@ -489,7 +497,7 @@ impl VelqorApp {
             );
             p.rect(
                 r,
-                CornerRadius::same(12),
+                crate::ui::cr(12),
                 Color32::from_black_alpha(46),
                 Stroke::new(1.0, theme.border_soft),
                 StrokeKind::Inside,
@@ -594,7 +602,7 @@ impl VelqorApp {
             let swatch = ui::rgb(FALLBACK[i % FALLBACK.len()]);
             p.rect(
                 row,
-                CornerRadius::same(11),
+                crate::ui::cr(11),
                 if hot { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(40) },
                 Stroke::new(
                     1.0,
@@ -606,7 +614,7 @@ impl VelqorApp {
             let frac = it.plays as f32 / top_plays;
             let bar_w = ((row.width() - 2.0) * frac).max(22.0);
             let bar = Rect::from_min_size(row.min + Vec2::splat(1.0), Vec2::new(bar_w, row.height() - 2.0));
-            p.rect_filled(bar, CornerRadius::same(10), alpha(theme.accent, if i == 0 { 38 } else { 22 }));
+            p.rect_filled(bar, crate::ui::cr(10), alpha(theme.accent, if i == 0 { 38 } else { 22 }));
 
             text_center(p, Pos2::new(row.left() + 16.0, row.center().y), format!("{}", i + 1), 11.0, Weight::SemiBold, if i == 0 { theme.accent } else { theme.text_faint });
 
@@ -619,14 +627,14 @@ impl VelqorApp {
                 }
                 Some(art) => {
                     p.image(art.texture.id(), thumb, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                    p.rect_stroke(thumb, CornerRadius::same(6), Stroke::new(1.5, alpha(swatch, 190)), StrokeKind::Inside);
+                    p.rect_stroke(thumb, crate::ui::cr(6), Stroke::new(1.5, alpha(swatch, 190)), StrokeKind::Inside);
                 }
                 None => {
                     let initial: String = it.label.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
                     if kind == Kind::Artists {
                         p.circle_filled(thumb.center(), tsize * 0.5, alpha(swatch, 90));
                     } else {
-                        p.rect_filled(thumb, CornerRadius::same(6), alpha(swatch, 90));
+                        p.rect_filled(thumb, crate::ui::cr(6), alpha(swatch, 90));
                     }
                     text_center(p, thumb.center(), initial, 11.0, Weight::SemiBold, theme.text);
                 }
@@ -769,6 +777,19 @@ mod tests {
             artist_id: None,
             cover_url: None,
         }
+    }
+
+    #[test]
+    fn conta_so_o_primeiro_artista() {
+        assert_eq!(primary_artist("Matuê, Teto"), "Matuê");
+        assert_eq!(primary_artist("Ado feat. Reol"), "Ado");
+        assert_eq!(primary_artist("Jorge & Mateus"), "Jorge & Mateus");
+        assert_eq!(primary_artist("Radiohead"), "Radiohead");
+        let events = vec![ev("1", "Alpha, Beta", 1), ev("2", "Alpha", 2), ev("3", "alpha ft. Zed", 3)];
+        let (items, sum) = aggregate(&events, Period::All, Kind::Artists);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].plays, 3);
+        assert_eq!(sum.artists, 1);
     }
 
     #[test]

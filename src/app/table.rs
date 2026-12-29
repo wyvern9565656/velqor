@@ -156,7 +156,7 @@ impl VelqorApp {
                         if is_sel {
                             painter.rect_filled(
                                 row,
-                                CornerRadius::same(9),
+                                crate::ui::cr(9),
                                 alpha(theme.accent, 20),
                             );
                             painter.rect_filled(
@@ -164,13 +164,13 @@ impl VelqorApp {
                                     Pos2::new(row.left(), cy - 12.0),
                                     Pos2::new(row.left() + 3.0, cy + 12.0),
                                 ),
-                                CornerRadius::same(2),
+                                crate::ui::cr(2),
                                 theme.accent,
                             );
                         } else if resp.hovered() {
                             painter.rect_filled(
                                 row,
-                                CornerRadius::same(9),
+                                crate::ui::cr(9),
                                 Color32::from_white_alpha(7),
                             );
                         }
@@ -205,7 +205,7 @@ impl VelqorApp {
                         } else {
                             painter.rect_filled(
                                 art,
-                                CornerRadius::same(6),
+                                crate::ui::cr(6),
                                 mix(theme.panel_hi, theme.accent, 0.10),
                             );
                             icon(
@@ -220,7 +220,7 @@ impl VelqorApp {
                         if resp.hovered() {
                             painter.rect_filled(
                                 art,
-                                CornerRadius::same(6),
+                                crate::ui::cr(6),
                                 Color32::from_black_alpha(120),
                             );
                             icon(
@@ -370,7 +370,7 @@ impl VelqorApp {
                         if heart_resp.hovered() {
                             painter.rect_filled(
                                 heart_rect,
-                                CornerRadius::same(7),
+                                crate::ui::cr(7),
                                 Color32::from_white_alpha(14),
                             );
                         }
@@ -403,7 +403,7 @@ impl VelqorApp {
                         if more_resp.hovered() {
                             painter.rect_filled(
                                 more_rect,
-                                CornerRadius::same(7),
+                                crate::ui::cr(7),
                                 Color32::from_white_alpha(14),
                             );
                         }

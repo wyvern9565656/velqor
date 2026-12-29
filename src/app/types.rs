@@ -3,6 +3,7 @@ use eframe::egui::{Color32, TextureHandle};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
     Appearance,
+    Personalize,
     Library,
     Equalizer,
     Audio,

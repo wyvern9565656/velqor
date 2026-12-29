@@ -1,7 +1,6 @@
 //! Biblioteca local, histórico, curtidas e abertura/fechamento dos ajustes.
 
 use crate::i18n::tr;
-use crate::model::AudioEffect;
 use super::*;
 
 impl VelqorApp {
@@ -10,6 +9,8 @@ impl VelqorApp {
         self.draft = self.settings.clone();
         self.accent_hex = hex(self.draft.accent);
         self.bg_hex = hex(self.draft.background);
+        self.glass_hex = self.draft.glass_color.map(hex).unwrap_or_default();
+        self.text_hex = self.draft.text_color.map(hex).unwrap_or_default();
         self.add_folder.clear();
         self.add_folder_focus = false;
         self.refresh_counts();
@@ -33,13 +34,8 @@ impl VelqorApp {
             self.draft.theme_version = THEME_VERSION;
             self.settings = self.draft.clone();
             if let Some(a) = &self.audio {
-                // Aplica o efeito especial (bass boost usa curva dedicada).
-                let eq_gains = if self.settings.audio_effect == AudioEffect::BassBoost {
-                    crate::eq::BASS_BOOST_GAINS
-                } else {
-                    self.settings.eq_gains
-                };
-                a.set_eq(self.settings.eq_enabled, eq_gains, self.settings.normalize);
+                a.set_eq(&self.settings);
+                a.set_speed(self.settings.playback_speed);
             }
             save_settings(&self.settings);
             self.draft.cache_limit_mb = self.draft.cache_limit_mb.max(crate::cache::MIN_LIMIT_MB);
@@ -51,18 +47,15 @@ impl VelqorApp {
                 self.cache_startup();
             }
             if changed_dirs {
-                self.library_watcher = LibraryWatcher::new(&self.settings.scan_dirs);
+                self.watch_library();
                 self.reload_library();
             }
             self.set_status(tr("Ajustes salvos"));
         } else {
             if let Some(a) = &self.audio {
                 a.volume(self.settings.volume);
-                a.set_eq(
-                    self.settings.eq_enabled,
-                    self.settings.eq_gains,
-                    self.settings.normalize,
-                );
+                a.set_eq(&self.settings);
+                a.set_speed(self.settings.playback_speed);
             }
             self.volume = self.settings.volume;
             crate::i18n::set_lang(crate::i18n::Lang::from_code(&self.settings.language));
@@ -157,7 +150,9 @@ impl VelqorApp {
         }
         self.recent_added = newest_tracks(&tracks, 8);
         self.library_tracks = tracks;
-        if self.page == Page::Local {
+        // Na primeira execução a fila ainda é a de demonstração.
+        let demo = self.tracks.first().is_some_and(|t| t.id.starts_with("demo"));
+        if self.page == Page::Local || (demo && !self.playback.playing) {
             let current_id = self.current().map(|t| t.id.clone());
             self.tracks = self.library_tracks.clone();
             let found = current_id.and_then(|id| self.tracks.iter().position(|t| t.id == id));
@@ -165,6 +160,9 @@ impl VelqorApp {
                 Some(pos) => self.selected = pos,
                 None if self.selected >= self.tracks.len() => self.selected = 0,
                 None => {}
+            }
+            if demo {
+                self.playback.track = self.tracks.get(self.selected).cloned();
             }
         }
     }

@@ -1,4 +1,9 @@
+use crate::model::{AppSettings, PanelStyle};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use eframe::egui::{
+    CornerRadius,
     self, Align2, Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Mesh,
     Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
@@ -26,8 +31,79 @@ pub fn font(size: f32, weight: Weight) -> FontId {
     FontId::new(size, FontFamily::Name(family.into()))
 }
 
-pub fn install_fonts(ctx: &egui::Context) {
+static CORNER_SCALE: AtomicU32 = AtomicU32::new(100);
+/// 0 = cor padrão; senão 0x01RRGGBB.
+static TEXT_COLOR: AtomicU32 = AtomicU32::new(0);
+static AMOLED: AtomicBool = AtomicBool::new(false);
+
+/// Cantos arredondados seguindo o ajuste "Arredondamento".
+pub fn cr(radius: u8) -> CornerRadius {
+    let scale = CORNER_SCALE.load(Ordering::Relaxed) as f32 / 100.0;
+    CornerRadius::same((radius as f32 * scale).round().min(255.0) as u8)
+}
+
+/// Publica os ajustes de estilo usados pelas funções de desenho.
+pub fn set_style(s: &AppSettings) {
+    CORNER_SCALE.store((s.corner_scale.clamp(0.0, 2.0) * 100.0) as u32, Ordering::Relaxed);
+    let text = s.text_color.map_or(0, |[r, g, b]| {
+        0x0100_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
+    });
+    TEXT_COLOR.store(text, Ordering::Relaxed);
+    AMOLED.store(!s.glass && s.panel_style == PanelStyle::Amoled, Ordering::Relaxed);
+}
+
+/// Uma família de fonte instalada no sistema.
+#[derive(Clone)]
+pub struct SystemFont {
+    pub family: String,
+    pub regular: PathBuf,
+    pub bold: Option<PathBuf>,
+}
+
+/// Fontes TTF/OTF do sistema, via `fc-list`.
+pub fn system_fonts() -> Vec<SystemFont> {
+    let Ok(out) = std::process::Command::new("fc-list")
+        .args(["--format", "%{family[0]}\t%{style[0]}\t%{file}\n"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    parse_fc_list(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn parse_fc_list(text: &str) -> Vec<SystemFont> {
+    let mut map: BTreeMap<String, (Option<PathBuf>, Option<PathBuf>)> = BTreeMap::new();
+    for line in text.lines() {
+        let mut cols = line.split('\t');
+        let (Some(family), Some(style), Some(file)) = (cols.next(), cols.next(), cols.next()) else {
+            continue;
+        };
+        let lower = file.to_ascii_lowercase();
+        if !(lower.ends_with(".ttf") || lower.ends_with(".otf")) {
+            continue;
+        }
+        let slot = map.entry(family.to_string()).or_default();
+        match style {
+            "Regular" | "Book" | "Roman" | "Medium" if slot.0.is_none() || style == "Regular" => {
+                slot.0 = Some(file.into())
+            }
+            "Bold" => slot.1 = Some(file.into()),
+            _ => {}
+        }
+    }
+    map.into_iter()
+        .filter_map(|(family, (regular, bold))| {
+            Some(SystemFont { family, regular: regular?, bold })
+        })
+        .collect()
+}
+
+/// Instala as fontes da interface. `family` vazio usa a Outfit embutida.
+pub fn install_fonts(ctx: &egui::Context, family: &str) {
     let mut fonts = FontDefinitions::default();
+    let custom = (!family.is_empty())
+        .then(|| system_fonts().into_iter().find(|f| f.family == family))
+        .flatten();
     let faces: [(&str, &[u8]); 3] = [
         (
             FONT_REG,
@@ -44,6 +120,23 @@ pub fn install_fonts(ctx: &egui::Context) {
             .font_data
             .insert(name.to_owned(), FontData::from_static(bytes).into());
     }
+    // A fonte escolhida entra na frente; a Outfit fica de reserva.
+    let mut chosen: [Option<String>; 3] = Default::default();
+    if let Some(custom) = custom {
+        if let Ok(bytes) = std::fs::read(&custom.regular) {
+            fonts
+                .font_data
+                .insert("custom".into(), FontData::from_owned(bytes).into());
+            chosen = [Some("custom".into()), Some("custom".into()), Some("custom".into())];
+            if let Some(Ok(bold)) = custom.bold.map(std::fs::read) {
+                fonts
+                    .font_data
+                    .insert("custom-bold".into(), FontData::from_owned(bold).into());
+                chosen[1] = Some("custom-bold".into());
+                chosen[2] = Some("custom-bold".into());
+            }
+        }
+    }
 
     let fallback = fonts
         .families
@@ -51,18 +144,16 @@ pub fn install_fonts(ctx: &egui::Context) {
         .cloned()
         .unwrap_or_default();
 
-    let mut proportional = vec![FONT_REG.to_owned()];
+    let mut proportional: Vec<String> = chosen[0].iter().cloned().collect();
+    proportional.push(FONT_REG.to_owned());
     proportional.extend(fallback.iter().cloned());
     fonts
         .families
         .insert(FontFamily::Proportional, proportional);
 
-    for (family, face) in [
-        (FONT_REG, FONT_REG),
-        (FONT_SEMI, FONT_SEMI),
-        (FONT_BOLD, FONT_BOLD),
-    ] {
-        let mut list = vec![face.to_owned()];
+    for (family, face) in [FONT_REG, FONT_SEMI, FONT_BOLD].into_iter().zip(chosen) {
+        let mut list: Vec<String> = face.into_iter().collect();
+        list.push(family.to_owned());
         list.extend(fallback.iter().cloned());
         fonts.families.insert(FontFamily::Name(family.into()), list);
     }
@@ -90,15 +181,27 @@ pub struct Theme {
 impl Theme {
     pub fn new(accent: [u8; 3], bg: [u8; 3]) -> Self {
         let accent = rgb(accent);
+        let bg = if AMOLED.load(Ordering::Relaxed) { [0, 0, 0] } else { bg };
+        let custom = TEXT_COLOR.load(Ordering::Relaxed);
+        let (text, text_dim, text_faint) = if custom == 0 {
+            (
+                Color32::from_rgb(242, 242, 246),
+                Color32::from_rgb(198, 206, 218),
+                Color32::from_rgb(170, 178, 192),
+            )
+        } else {
+            let t = Color32::from_rgb((custom >> 16) as u8, (custom >> 8) as u8, custom as u8);
+            (t, mix(t, bg, 0.16), mix(t, bg, 0.30))
+        };
         Self {
             bg: rgb(bg),
             panel: mix(bg, [255, 255, 255], 0.035),
             panel_hi: mix(bg, [255, 255, 255], 0.075),
             border: mix(bg, [255, 255, 255], 0.10),
             border_soft: mix(bg, [255, 255, 255], 0.055),
-            text: Color32::from_rgb(242, 242, 246),
-            text_dim: Color32::from_rgb(198, 206, 218),
-            text_faint: Color32::from_rgb(170, 178, 192),
+            text,
+            text_dim,
+            text_faint,
             accent,
             accent_soft: alpha(accent, 26),
             accent_mid: alpha(accent, 90),
@@ -361,10 +464,6 @@ pub enum Icon {
     HeartFilled,
     More,
     Globe,
-    /// Barras de som (visualizador de áudio).
-    Visualizer,
-    /// Logo do Discord (o "Clyde").
-    Discord,
 }
 
 /// Contorno fechado do coração, centrado em `c`; `w` é a largura do desenho.
@@ -437,12 +536,12 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
             let h = s * 0.30;
             p.rect_filled(
                 Rect::from_center_size(c + Vec2::new(-s * 0.12, 0.0), Vec2::new(w, h * 2.0)),
-                egui::CornerRadius::same(2),
+                crate::ui::cr(2),
                 color,
             );
             p.rect_filled(
                 Rect::from_center_size(c + Vec2::new(s * 0.12, 0.0), Vec2::new(w, h * 2.0)),
-                egui::CornerRadius::same(2),
+                crate::ui::cr(2),
                 color,
             );
         }
@@ -452,7 +551,7 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
                     c + Vec2::new(-s * 0.27, 0.0),
                     Vec2::new(s * 0.07, s * 0.54),
                 ),
-                egui::CornerRadius::same(2),
+                crate::ui::cr(2),
                 color,
             );
             p.add(Shape::convex_polygon(
@@ -468,7 +567,7 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
         Icon::Next => {
             p.rect_filled(
                 Rect::from_center_size(c + Vec2::new(s * 0.27, 0.0), Vec2::new(s * 0.07, s * 0.54)),
-                egui::CornerRadius::same(2),
+                crate::ui::cr(2),
                 color,
             );
             p.add(Shape::convex_polygon(
@@ -571,46 +670,6 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
                 .collect();
             p.add(Shape::closed_line(meridian, st));
         }
-        Icon::Visualizer => {
-            // Barras de alturas diferentes, centradas: um "pico" de som.
-            for (i, half) in [0.12f32, 0.26, 0.38, 0.22, 0.10].iter().enumerate() {
-                let x = c.x + (i as f32 - 2.0) * s * 0.17;
-                line(vec![
-                    Pos2::new(x, c.y - s * half),
-                    Pos2::new(x, c.y + s * half),
-                ]);
-            }
-        }
-        Icon::Discord => {
-            // Contorno do Clyde (com as "pontas" de cima e de baixo) suavizado,
-            // mais os dois olhos.
-            let base: [(f32, f32); 17] = [
-                (-0.36, -0.27), (-0.20, -0.31), (-0.11, -0.27), (-0.04, -0.29),
-                (0.04, -0.29), (0.11, -0.27), (0.20, -0.31), (0.36, -0.27),
-                (0.46, -0.02), (0.46, 0.16), (0.30, 0.28), (0.14, 0.21),
-                (0.0, 0.19), (-0.14, 0.21), (-0.30, 0.28), (-0.46, 0.16),
-                (-0.46, -0.02),
-            ];
-            let mut pts: Vec<Pos2> = base
-                .iter()
-                .map(|(x, y)| c + Vec2::new(x * s, y * s))
-                .collect();
-            for _ in 0..2 {
-                let n = pts.len();
-                let mut out = Vec::with_capacity(n * 2);
-                for i in 0..n {
-                    let a = pts[i];
-                    let b = pts[(i + 1) % n];
-                    out.push(a + (b - a) * 0.25);
-                    out.push(a + (b - a) * 0.75);
-                }
-                pts = out;
-            }
-            p.add(Shape::closed_line(pts, st));
-            for dx in [-0.15f32, 0.15] {
-                p.circle_filled(c + Vec2::new(s * dx, s * 0.0), s * 0.07, color);
-            }
-        }
         Icon::More => {
             // Três bolinhas na horizontal.
             for dx in [-0.28f32, 0.0, 0.28] {
@@ -692,7 +751,7 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
                 let x = c.x - s * 0.27 + i as f32 * s * 0.19;
                 p.rect_stroke(
                     Rect::from_min_size(Pos2::new(x, base - h), Vec2::new(s * 0.14, h)),
-                    egui::CornerRadius::same(1),
+                    crate::ui::cr(1),
                     st,
                     StrokeKind::Inside,
                 );
@@ -722,7 +781,7 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
         }
         Icon::Folder => {
             let r = Rect::from_center_size(c, Vec2::new(s * 0.76, s * 0.58));
-            p.rect_stroke(r, egui::CornerRadius::same(3), st, StrokeKind::Inside);
+            p.rect_stroke(r, crate::ui::cr(3), st, StrokeKind::Inside);
             line(vec![
                 r.left_top() + Vec2::new(0.0, s * 0.10),
                 r.left_top() + Vec2::new(s * 0.12, -s * 0.10),
@@ -799,7 +858,7 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
         }
         Icon::Youtube => {
             let r = Rect::from_center_size(c, Vec2::new(s * 0.82, s * 0.58));
-            p.rect_stroke(r, egui::CornerRadius::same(4), st, StrokeKind::Inside);
+            p.rect_stroke(r, crate::ui::cr(4), st, StrokeKind::Inside);
             p.add(Shape::convex_polygon(
                 vec![
                     c + Vec2::new(-s * 0.10, -s * 0.14),
@@ -812,7 +871,7 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32, width: 
         }
         Icon::Keyboard => {
             let r = Rect::from_center_size(c, Vec2::new(s * 0.78, s * 0.52));
-            p.rect_stroke(r, egui::CornerRadius::same(3), st, StrokeKind::Inside);
+            p.rect_stroke(r, crate::ui::cr(3), st, StrokeKind::Inside);
             for i in 0..3 {
                 p.circle_filled(
                     Pos2::new(
@@ -868,7 +927,7 @@ pub fn equalizer(p: &Painter, rect: Rect, color: Color32, time: f64) {
             Pos2::new(rect.left() + i as f32 * bw * 1.7, rect.bottom() - h),
             Pos2::new(rect.left() + i as f32 * bw * 1.7 + bw, rect.bottom()),
         );
-        p.rect_filled(bar, egui::CornerRadius::same(1), color);
+        p.rect_filled(bar, crate::ui::cr(1), color);
     }
 }
 
@@ -893,7 +952,7 @@ pub fn icon_button(
     if resp.hovered() {
         ui.painter().rect_filled(
             rect,
-            egui::CornerRadius::same(8),
+            crate::ui::cr(8),
             Color32::from_white_alpha(10),
         );
     }
@@ -929,7 +988,7 @@ pub fn button(ui: &mut Ui, rect: Rect, label: &str, kind: ButtonKind, theme: &Th
             } else {
                 theme.accent
             };
-            p.rect_filled(rect, egui::CornerRadius::same(8), fill);
+            p.rect_filled(rect, crate::ui::cr(8), fill);
             text_center(
                 p,
                 rect.center(),
@@ -942,7 +1001,7 @@ pub fn button(ui: &mut Ui, rect: Rect, label: &str, kind: ButtonKind, theme: &Th
         ButtonKind::Outline => {
             p.rect(
                 rect,
-                egui::CornerRadius::same(8),
+                crate::ui::cr(8),
                 if resp.hovered() {
                     theme.panel_hi
                 } else {
@@ -964,7 +1023,7 @@ pub fn pill(p: &Painter, pos: Pos2, value: &str, theme: &Theme) -> f32 {
     let r = Rect::from_min_size(pos, Vec2::new(w, 21.0));
     p.rect(
         r,
-        egui::CornerRadius::same(5),
+        crate::ui::cr(5),
         Color32::TRANSPARENT,
         Stroke::new(1.0, theme.border),
         StrokeKind::Inside,

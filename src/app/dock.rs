@@ -9,7 +9,7 @@ impl VelqorApp {
     pub(super) fn draw_dock(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
         let p = ui.painter().clone();
         let p = &p;
-        self.paint_shell(p, rect, CornerRadius::same(14), theme);
+        self.paint_shell(p, rect, crate::ui::cr(14), theme);
 
         // Abas.
         let tabs = [
@@ -59,7 +59,7 @@ impl VelqorApp {
                     Pos2::new(x0, rect.top() + 32.0),
                     Pos2::new(x1, rect.top() + 34.0),
                 ),
-                CornerRadius::same(1),
+                crate::ui::cr(1),
                 theme.accent,
             );
         }
@@ -154,7 +154,7 @@ impl VelqorApp {
                                 let dragged = from_tracks && drag_from == Some(i);
                                 p.rect_filled(
                                     bg,
-                                    CornerRadius::same(8),
+                                    crate::ui::cr(8),
                                     if dragged {
                                         alpha(theme.accent, 34)
                                     } else if playing {
@@ -192,7 +192,7 @@ impl VelqorApp {
                                     None => {
                                         p.rect_filled(
                                             art,
-                                            CornerRadius::same(6),
+                                            crate::ui::cr(6),
                                             mix(theme.panel, theme.accent, 0.12),
                                         );
                                         icon(
@@ -239,7 +239,7 @@ impl VelqorApp {
                                     if del_resp.hovered() {
                                         p.rect_filled(
                                             del,
-                                            CornerRadius::same(6),
+                                            crate::ui::cr(6),
                                             Color32::from_white_alpha(18),
                                         );
                                     }

@@ -134,7 +134,7 @@ impl VelqorApp {
             ui.scope_id().with("immersive-bg"),
             Sense::click_and_drag(),
         );
-        p.rect_filled(screen, CornerRadius::same(0), theme.bg);
+        p.rect_filled(screen, crate::ui::cr(0), theme.bg);
         ui::gradient(
             p,
             screen,
@@ -182,7 +182,7 @@ impl VelqorApp {
             let active = self.karaoke == karaoke;
             p.rect(
                 r,
-                CornerRadius::same(13),
+                crate::ui::cr(13),
                 if active {
                     alpha(theme.accent, 220)
                 } else if resp.hovered() {
@@ -220,7 +220,7 @@ impl VelqorApp {
                     .on_hover_text(if d < 0.0 { tr("Letra mais cedo (0,25 s)") } else { tr("Letra mais tarde (0,25 s)") });
                 p.rect_filled(
                     r,
-                    CornerRadius::same(8),
+                    crate::ui::cr(8),
                     Color32::from_white_alpha(if resp.hovered() { 28 } else { 14 }),
                 );
                 text_center(p, r.center(), label, 13.0, Weight::SemiBold, theme.text);
@@ -313,10 +313,10 @@ impl VelqorApp {
         );
         p.rect_filled(
             art.translate(Vec2::new(0.0, 8.0)).expand(2.0),
-            CornerRadius::same(16),
+            crate::ui::cr(16),
             Color32::from_black_alpha(70),
         );
-        p.rect_filled(art, CornerRadius::same(14), mix(theme.panel_hi, tint, 0.2));
+        p.rect_filled(art, crate::ui::cr(14), mix(theme.panel_hi, tint, 0.2));
         match &cover {
             Some((texture, color)) => {
                 p.image(
@@ -327,7 +327,7 @@ impl VelqorApp {
                 );
                 p.rect_stroke(
                     art,
-                    CornerRadius::same(14),
+                    crate::ui::cr(14),
                     Stroke::new(1.0, alpha(*color, 90)),
                     StrokeKind::Inside,
                 );
@@ -395,10 +395,10 @@ impl VelqorApp {
         let duration = self.duration().max(0.1);
         let position = self.playback.position.clamp(0.0, duration);
         let bar = Rect::from_min_size(Pos2::new(lx, y), Vec2::new(lw, 4.0));
-        p.rect_filled(bar, CornerRadius::same(2), alpha(theme.text, 50));
+        p.rect_filled(bar, crate::ui::cr(2), alpha(theme.text, 50));
         p.rect_filled(
             Rect::from_min_size(bar.min, Vec2::new(bar.width() * (position / duration) as f32, 4.0)),
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             theme.text,
         );
         let bar_hit = ui
@@ -583,7 +583,7 @@ impl VelqorApp {
                         if resp.hovered() && !is_active {
                             p.rect_filled(
                                 row.shrink2(Vec2::new(-10.0, 4.0)),
-                                CornerRadius::same(10),
+                                crate::ui::cr(10),
                                 Color32::from_white_alpha(10),
                             );
                         }

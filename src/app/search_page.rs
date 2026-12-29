@@ -139,7 +139,7 @@ impl VelqorApp {
                                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                                 p.rect(
                                     rect,
-                                    CornerRadius::same(8),
+                                    crate::ui::cr(8),
                                     if resp.hovered() {
                                         theme.panel_hi
                                     } else {
@@ -200,7 +200,7 @@ impl VelqorApp {
                         let active = tab == value;
                         p.rect(
                             rect,
-                            CornerRadius::same(8),
+                            crate::ui::cr(8),
                             if active {
                                 alpha(theme.accent, 26)
                             } else if resp.hovered() {
@@ -283,7 +283,7 @@ impl VelqorApp {
                             let hot = resp.hovered();
                             p.rect(
                                 row,
-                                CornerRadius::same(14),
+                                crate::ui::cr(14),
                                 if hot { theme.panel_hi } else { theme.panel },
                                 Stroke::new(
                                     1.0,

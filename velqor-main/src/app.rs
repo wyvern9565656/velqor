@@ -1,0 +1,696 @@
+use crate::i18n::tr;
+use crate::audio::AudioPlayer;
+use crate::context::CtxMenu;
+use crate::cover;
+use crate::paint;
+use crate::playback::Playback;
+use crate::discord::Discord;
+use crate::library;
+use crate::model::{
+    AlbumCard, AlbumView, AppSettings, ArtistCard, ArtistView, CommentView, PlaylistView,
+    SearchResults, Track, TrackSource, UserPlaylist, ACCENT_PRESETS, BACKGROUND_PRESETS, DEFAULT_ACCENT,
+    DEFAULT_BACKGROUND, DEFAULT_GLASS_OPACITY, THEME_VERSION,
+};
+use crate::mpris::{self, Mpris, MprisHost, NowPlaying};
+use crate::storage::{
+    load_history, load_playlists, load_settings, save_history, save_playlists, save_settings,
+};
+use crate::watch::LibraryWatcher;
+use crate::ui::{
+    self, alpha, button, fit, font, hex, icon, icon_button, lighten, mix, parse_hex,
+    pill, text, text_center, text_right, ButtonKind, Icon, Theme, Weight,
+};
+use crate::ytmusic::{self, YtCommand, YtEvent, YtService};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
+
+mod helpers;
+mod immersive;
+mod settings;
+mod types;
+mod wallpaper;
+mod mpris_impl;
+mod widgets;
+mod appearance;
+mod browse;
+mod connect;
+mod covers;
+mod dock;
+mod header;
+mod home;
+mod integrations;
+mod language_tab;
+mod library_ctl;
+mod lifecycle;
+mod navigation;
+mod panels;
+mod personalize;
+mod player;
+mod search_page;
+mod settings_window;
+mod table;
+mod tick;
+mod transport;
+mod visuals;
+mod viz;
+mod yt_events;
+use helpers::{greeting, local_lyrics, newest_tracks};
+use wallpaper::{is_wallpaper_file, Wallpaper};
+use widgets::{
+    album_cards, fmt_duration, fmt_time, fmt_track_time, human_count, rich_suggestion_row, term_row,
+};
+pub(crate) use widgets::{paint_track_list, TrackListHit};
+pub(crate) use types::{
+    CoverArt, CoverBitmap, Dock, LoadState, Page, Repeat, SearchTab, Shell, Splash, Tab,
+};
+pub(crate) const DOCK_W: f32 = types::DOCK_W;
+
+pub(crate) const SIDEBAR_W: f32 = 206.0;
+pub(crate) const SIDEBAR_X: f32 = 14.0;
+pub(crate) const CONTENT_X: f32 = SIDEBAR_X + SIDEBAR_W + 18.0;
+pub(crate) const RIGHT_PAD: f32 = 22.0;
+
+pub struct VelqorApp {
+    pub(crate) tracks: Vec<Track>,
+    /// O que toca, se está tocando e em que segundo: estado próprio, não da UI.
+    pub(crate) playback: Playback,
+    pub(crate) selected: usize,
+    pub(crate) audio: Option<AudioPlayer>,
+    pub(crate) loaded_track: Option<String>,
+    pub(crate) volume: f32,
+    pub(crate) shuffle: bool,
+    pub(crate) repeat: Repeat,
+    pub(crate) settings: AppSettings,
+    /// Observa as pastas da biblioteca para atualizar a lista sozinho.
+    pub(crate) library_watcher: Option<LibraryWatcher>,
+    /// Download do YouTube em andamento (faixa e destino final).
+    pub(crate) pending_download: Option<(Track, PathBuf)>,
+    pub(crate) settings_open: bool,
+    pub(crate) tab: Tab,
+    pub(crate) draft: AppSettings,
+    pub(crate) folder_counts: Vec<usize>,
+    /// Contagem de arquivos por pasta (e releitura da biblioteca) rodam em
+    /// segundo plano: ler as tags de milhares de arquivos na thread da UI
+    /// travava o player ao abrir os ajustes.
+    pub(crate) cache_index: crate::cache::CacheIndex,
+    pub(crate) cache_usage: u64,
+    pub(crate) cache_pending: HashMap<String, Track>,
+    pub(crate) cache_temp: Option<PathBuf>,
+    pub(crate) cache_limit_text: String,
+    pub(crate) cache_limit_gb: bool,
+    pub(crate) stats: crate::stats::StatsStore,
+    pub(crate) stats_kind: u8,
+    pub(crate) stats_period: u8,
+    pub(crate) stats_requested: HashSet<String>,
+    pub(crate) listen_track: Option<Track>,
+    pub(crate) listen_secs: f64,
+    /// Relógio monotônico da última medição de escuta (não depende de quadros).
+    pub(crate) listen_clock: std::time::Instant,
+    pub(crate) counts_rx: Option<Receiver<Vec<usize>>>,
+    pub(crate) library_rx: Option<Receiver<Vec<Track>>>,
+    pub(crate) add_folder: String,
+    pub(crate) add_folder_focus: bool,
+    pub(crate) accent_hex: String,
+    pub(crate) bg_hex: String,
+    pub(crate) search: String,
+    pub(crate) search_focus: bool,
+    pub(crate) suggest_terms: Vec<String>,
+    pub(crate) suggest_artists: Vec<ArtistCard>,
+    pub(crate) suggest_tracks: Vec<Track>,
+    pub(crate) suggest_albums: Vec<crate::model::AlbumCard>,
+    pub(crate) suggest_sent: Option<String>,
+    pub(crate) suggest_changed_at: f64,
+    pub(crate) suggest_open: bool,
+    pub(crate) scrubbing: bool,
+    pub(crate) resume_after_scrub: bool,
+    pub(crate) spectrum: Vec<f32>,
+    /// Forma de onda suavizada (visualizador em modo onda).
+    pub(crate) wave: Vec<f32>,
+    pub(crate) spec_time: f64,
+    /// Faixas cuja duração já foi pedida ao YouTube Music (evita pedir de novo).
+    pub(crate) duration_asked: HashSet<String>,
+    pub(crate) duration_scan_at: f64,
+    pub(crate) status: String,
+    pub(crate) rng: u64,
+    pub(crate) library_tracks: Vec<Track>,
+    pub(crate) recent_added: Vec<Track>,
+    pub(crate) page: Page,
+    /// Página para onde o botão "Voltar" leva nas páginas de detalhe.
+    pub(crate) back_page: Page,
+    pub(crate) home_tracks: Vec<Track>,
+    pub(crate) liked_tracks: Vec<Track>,
+    pub(crate) remote_liked: Vec<Track>,
+    pub(crate) dock: Dock,
+    pub(crate) dock_track: Option<String>,
+    /// Tela cheia de letras aberta?
+    pub(crate) immersive: bool,
+    /// Estilo karaokê (preenchimento palavra a palavra) na tela cheia.
+    pub(crate) karaoke: bool,
+    pub(crate) imm_lyric_last: Option<usize>,
+    /// Disco da capa no modo letra: para fora ou recolhido, e o giro atual.
+    pub(crate) disc_out: bool,
+    pub(crate) disc_angle: f32,
+    pub(crate) dock_lyric_last: Option<usize>,
+    /// A letra atual já é a sincronizada (com tempo).
+    pub(crate) synced_lyrics: bool,
+    /// Ajuste de sincronia da faixa atual, em segundos (positivo atrasa a letra).
+    pub(crate) lyric_offset: f64,
+    /// Diferença (s) entre a duração da faixa e a da versão da letra.
+    pub(crate) lyric_mismatch: Option<f64>,
+    /// Artista que está sendo procurado pelo nome para abrir o perfil.
+    pub(crate) pending_artist: Option<String>,
+    pub(crate) lyrics: LoadState<String>,
+    pub(crate) comments: LoadState<Vec<CommentView>>,
+    pub(crate) local_history: Vec<Track>,
+    pub(crate) remote_history: Vec<Track>,
+    pub(crate) history_tracks: Vec<Track>,
+    pub(crate) search_tracks: Vec<Track>,
+    pub(crate) search_results: SearchResults,
+    /// Quando a busca atual começou; `None` depois que ela responde. Controla o
+    /// esqueleto animado (um flag próprio: `yt_loading` é compartilhado e outras
+    /// respostas o desligavam no meio da busca).
+    pub(crate) search_started: Option<std::time::Instant>,
+    pub(crate) search_tab: SearchTab,
+    pub(crate) artist_view: LoadState<ArtistView>,
+    pub(crate) album_view: LoadState<AlbumView>,
+    pub(crate) playlist_view: LoadState<PlaylistView>,
+    pub(crate) yt: YtService,
+    pub(crate) yt_connected: Option<bool>,
+    pub(crate) yt_loading: bool,
+    pub(crate) yt_error: Option<String>,
+    pub(crate) connect_open: bool,
+    pub(crate) cookie_input: String,
+    pub(crate) cookie_auto_msg: Option<String>,
+    pub(crate) login_pending: bool,
+    pub(crate) login_tx: Sender<Result<String, String>>,
+    pub(crate) login_rx: Receiver<Result<String, String>>,
+    pub(crate) covers: HashMap<String, CoverArt>,
+    /// Segunda cor de cada capa, usada como destaque no modo letra.
+    pub(crate) cover_accents: HashMap<String, Color32>,
+    pub(crate) cover_pending: HashSet<String>,
+    pub(crate) cover_missing: HashSet<String>,
+    pub(crate) cover_retries: HashMap<String, u8>,
+    /// Instante a partir do qual uma capa que falhou pode ser pedida de novo.
+    pub(crate) cover_retry_at: HashMap<String, f64>,
+    pub(crate) cover_tx: Sender<(String, CoverBitmap)>,
+    pub(crate) cover_rx: Receiver<(String, CoverBitmap)>,
+    pub(crate) cover_backlog: std::collections::VecDeque<(String, CoverBitmap)>,
+    pub(crate) stream_pending: Option<String>,
+    pub(crate) streaming_track: Option<String>,
+    pub(crate) wallpaper: Option<Wallpaper>,
+    pub(crate) wallpaper_started: f64,
+    pub(crate) wallpaper_input: String,
+    pub(crate) mpris: Mpris,
+    pub(crate) mpris_track: Option<String>,
+    pub(crate) mpris_playing: bool,
+    pub(crate) mpris_volume: f32,
+    pub(crate) mpris_shuffle: bool,
+    pub(crate) mpris_repeat: Repeat,
+    pub(crate) mpris_synced_at: std::time::Instant,
+    pub(crate) discord: Discord,
+    pub(crate) discord_track: Option<String>,
+    pub(crate) discord_playing: bool,
+    /// A presença publicada no Discord está no estado "pausado".
+    pub(crate) discord_paused: bool,
+    pub(crate) discord_pos: f64,
+    pub(crate) discord_at: std::time::Instant,
+    pub(crate) logo_mark: egui::TextureHandle,
+    pub(crate) shell: Shell,
+    pub(crate) splash: Option<Splash>,
+    /// Prazo do timer de sono (instante em que a reprodução deve parar).
+    pub(crate) sleep_deadline: Option<std::time::Instant>,
+    // Playlists do usuário e menu de contexto.
+    pub(crate) user_playlists: Vec<UserPlaylist>,
+    pub(crate) user_playlist_id: Option<String>,
+    pub(crate) playlist_creating: bool,
+    pub(crate) playlist_name: String,
+    /// Nome em edição na página de uma playlist (id, texto).
+    pub(crate) playlist_edit: Option<(String, String)>,
+    /// Playlist aguardando confirmação para ser apagada.
+    pub(crate) playlist_confirm_delete: Option<String>,
+    pub(crate) playlist_dialog_focused: bool,
+    pub(crate) pending_playlist_track: Option<Track>,
+    pub(crate) ctx_menu: Option<CtxMenu>,
+    /// Arrasto de reordenação da fila.
+    pub(crate) queue_drag: Option<usize>,
+    pub(crate) queue_drop: Option<usize>,
+    /// Estado do seletor de cor nativo (acento).
+    /// Quadros em que a UI foi desenhada e valor visto no `logic` anterior.
+    /// Quando não muda, a janela está oculta e o eframe só chama `logic`.
+    pub(crate) ui_frames: u64,
+    pub(crate) logic_saw_ui: u64,
+    pub(crate) tray: std::rc::Rc<crate::tray::Tray>,
+    /// A janela foi fechada para a bandeja (não é para encerrar).
+    pub(crate) to_tray: bool,
+    pub(crate) quitting: bool,
+    /// Sem janela: nada de texturas nem de desenho.
+    pub(crate) headless: bool,
+    /// A saída de áudio só é aberta depois da primeira tela (ou ao tocar).
+    pub(crate) audio_tried: bool,
+    /// Atualiza o "Início" uma vez por sessão; até lá vale o da sessão anterior.
+    pub(crate) home_refreshed: bool,
+    pub(crate) wallpaper_rx: Option<Receiver<Option<Wallpaper>>>,
+    pub(crate) watcher_rx: Option<Receiver<Option<LibraryWatcher>>>,
+    /// Fonte e escala em uso na janela atual.
+    pub(crate) applied_font: String,
+    pub(crate) applied_scale: f32,
+    pub(crate) system_fonts: Option<Vec<ui::SystemFont>>,
+    pub(crate) fonts_rx: Option<Receiver<Vec<ui::SystemFont>>>,
+    pub(crate) glass_hex: String,
+    pub(crate) text_hex: String,
+}
+
+impl VelqorApp {
+    pub fn new(ctx: &egui::Context, tray: std::rc::Rc<crate::tray::Tray>) -> Self {
+        let first_run = !crate::storage::config_dir().join("settings.json").exists();
+        let mut settings = load_settings();
+        crate::i18n::set_lang(crate::i18n::Lang::from_code(&settings.language));
+        let mut scan_dirs = settings.scan_dirs.clone();
+        if first_run && scan_dirs.is_empty() {
+            if let Some(home) =
+                dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music")))
+            {
+                if home.exists() {
+                    scan_dirs.push(home);
+                }
+            }
+        }
+        settings.scan_dirs = scan_dirs.clone();
+        settings.theme_version = THEME_VERSION;
+        save_settings(&settings);
+
+        // Observar pastas grandes e varrer o disco ficam para depois da primeira
+        // tela: aqui só se lê o índice.
+        let mut tracks = crate::index::cached_tracks();
+        if tracks.is_empty() {
+            tracks = Track::demo();
+        }
+        let demos = tracks
+            .first()
+            .map(|t| t.id.starts_with("demo"))
+            .unwrap_or(false);
+
+        let spectrum = vec![0.0; 84];
+        let library_tracks = tracks.clone();
+        let recent_added = newest_tracks(&library_tracks, 8);
+        // Reabre na última faixa tocada. Se ela não estiver mais na biblioteca
+        // (ou for do YouTube Music), entra na frente da fila em vez de ser
+        // perdida.
+        let mut selected = if demos && tracks.len() > 2 { 2 } else { 0 };
+        if let Some(last) = settings.last_track.clone() {
+            match tracks.iter().position(|t| t.id == last.id) {
+                Some(pos) => selected = pos,
+                None => {
+                    tracks.insert(0, last);
+                    selected = 0;
+                }
+            }
+        }
+        let (cover_tx, cover_rx) = channel();
+        let (login_tx, login_rx) = channel();
+        let yt = YtService::new();
+        yt.send(YtCommand::CheckAuth);
+        let wallpaper_input = settings
+            .wallpaper
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let local_history = load_history();
+        let logo_mark = lifecycle::load_logo(ctx);
+        let splash = (settings.splash_mode != crate::model::SplashMode::Off).then(Splash::new);
+
+        let mut app = Self {
+            library_tracks,
+            recent_added,
+            playback: Playback {
+                track: tracks.get(selected).cloned(),
+                ..Playback::default()
+            },
+            tracks,
+            selected,
+            audio: None,
+            loaded_track: None,
+            volume: settings.volume,
+            shuffle: false,
+            repeat: Repeat::Off,
+            settings_open: false,
+            tab: Tab::Appearance,
+            draft: settings.clone(),
+            folder_counts: Vec::new(),
+            cache_index: crate::cache::load_index(),
+            cache_usage: 0,
+            cache_pending: HashMap::new(),
+            cache_temp: None,
+            cache_limit_text: String::new(),
+            cache_limit_gb: true,
+            stats: crate::stats::StatsStore::load(),
+            stats_kind: 0,
+            stats_period: 0,
+            stats_requested: HashSet::new(),
+            listen_track: None,
+            listen_secs: 0.0,
+            listen_clock: std::time::Instant::now(),
+            counts_rx: None,
+            library_rx: None,
+            add_folder: String::new(),
+            add_folder_focus: false,
+            accent_hex: hex(settings.accent),
+            bg_hex: hex(settings.background),
+            search: String::new(),
+            search_focus: false,
+            suggest_terms: Vec::new(),
+            suggest_artists: Vec::new(),
+            suggest_tracks: Vec::new(),
+            suggest_albums: Vec::new(),
+            suggest_sent: None,
+            suggest_changed_at: 0.0,
+            suggest_open: false,
+            scrubbing: false,
+            resume_after_scrub: false,
+            spectrum,
+            wave: vec![0.0; 256],
+            spec_time: 0.0,
+            duration_asked: HashSet::new(),
+            duration_scan_at: 0.0,
+            status: tr("Ajustes salvos").into(),
+            rng: 0x9e37_79b9_7f4a_7c15,
+            page: Page::Home,
+            back_page: Page::Home,
+            home_tracks: lifecycle::load_home(),
+            liked_tracks: Vec::new(),
+            remote_liked: crate::storage::load_liked_tracks(),
+            dock: Dock::Queue,
+            dock_track: None,
+            immersive: false,
+            karaoke: true,
+            imm_lyric_last: None,
+            disc_out: true,
+            disc_angle: 0.0,
+            dock_lyric_last: None,
+            synced_lyrics: false,
+            lyric_offset: 0.0,
+            lyric_mismatch: None,
+            pending_artist: None,
+            lyrics: LoadState::Idle,
+            comments: LoadState::Idle,
+            local_history: local_history.clone(),
+            remote_history: Vec::new(),
+            history_tracks: local_history,
+            search_tracks: Vec::new(),
+            search_results: SearchResults::default(),
+            search_started: None,
+            search_tab: SearchTab::All,
+            artist_view: LoadState::Idle,
+            album_view: LoadState::Idle,
+            playlist_view: LoadState::Idle,
+            yt,
+            yt_connected: None,
+            yt_loading: false,
+            yt_error: None,
+            connect_open: false,
+            cookie_input: String::new(),
+            cookie_auto_msg: None,
+            login_pending: false,
+            login_tx,
+            login_rx,
+            covers: HashMap::new(),
+            cover_accents: HashMap::new(),
+            cover_pending: HashSet::new(),
+            cover_missing: HashSet::new(),
+            cover_retries: HashMap::new(),
+            cover_retry_at: HashMap::new(),
+            cover_tx,
+            cover_rx,
+            cover_backlog: std::collections::VecDeque::new(),
+            stream_pending: None,
+            streaming_track: None,
+            wallpaper: None,
+            wallpaper_started: 0.0,
+            wallpaper_input,
+            mpris: Mpris::start(),
+            mpris_track: None,
+            mpris_playing: false,
+            mpris_volume: settings.volume,
+            mpris_shuffle: false,
+            mpris_repeat: Repeat::Off,
+            mpris_synced_at: std::time::Instant::now(),
+            discord: Discord::start(),
+            discord_track: None,
+            discord_playing: false,
+            discord_paused: false,
+            discord_pos: 0.0,
+            discord_at: std::time::Instant::now(),
+            ui_frames: 0,
+            logic_saw_ui: 0,
+            logo_mark,
+            shell: Shell::default(),
+            splash,
+            sleep_deadline: None,
+            user_playlists: load_playlists(),
+            user_playlist_id: None,
+            playlist_creating: false,
+            playlist_name: String::new(),
+            playlist_edit: None,
+            playlist_confirm_delete: None,
+            playlist_dialog_focused: false,
+            pending_playlist_track: None,
+            ctx_menu: None,
+            queue_drag: None,
+            queue_drop: None,
+            settings,
+            library_watcher: None,
+            pending_download: None,
+            tray,
+            to_tray: false,
+            quitting: false,
+            headless: false,
+            audio_tried: false,
+            home_refreshed: false,
+            wallpaper_rx: None,
+            watcher_rx: None,
+            applied_font: String::new(),
+            applied_scale: 1.0,
+            system_fonts: None,
+            fonts_rx: None,
+            glass_hex: String::new(),
+            text_hex: String::new(),
+        };
+        app.cache_startup();
+        // Confere em segundo plano o que mudou nas pastas com o app fechado.
+        app.reload_library();
+        app.watch_library();
+        app
+    }
+
+    /// Ajustes que valem para o visual: com a janela de ajustes aberta, o
+    /// rascunho, para ver o resultado na hora.
+    pub(crate) fn look(&self) -> &AppSettings {
+        if self.settings_open {
+            &self.draft
+        } else {
+            &self.settings
+        }
+    }
+
+    fn theme(&self) -> Theme {
+        let look = self.look();
+        Theme::new(look.accent, look.background)
+    }
+}
+
+fn id_for_offset(settings: &AppSettings, id: Option<&str>) -> f64 {
+    id.and_then(|id| settings.lyric_offsets.get(id).copied()).unwrap_or(0.0)
+}
+
+fn loop_status(repeat: Repeat) -> mpris_server::LoopStatus {
+    match repeat {
+        Repeat::Off => mpris_server::LoopStatus::None,
+        Repeat::All => mpris_server::LoopStatus::Playlist,
+        Repeat::One => mpris_server::LoopStatus::Track,
+    }
+}
+
+impl eframe::App for VelqorApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Chamado antes de cada `ui` e também quando a janela está oculta. Só
+        // agimos no caso oculto: com a janela visível, `ui` já chama `tick`.
+        // O eframe chama `logic` antes de cada `ui` e também sozinho quando a
+        // janela está oculta. Se nenhum `ui` rodou desde a chamada anterior,
+        // estamos no caso oculto e precisamos tocar a reprodução aqui.
+        let hidden = self.ui_frames == self.logic_saw_ui;
+        self.logic_saw_ui = self.ui_frames;
+        if hidden {
+            self.tick_hidden(ctx);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.handle_close(&ctx);
+        self.ui_frames = self.ui_frames.wrapping_add(1);
+        self.apply_look(&ctx);
+        let theme = self.theme();
+        ui::scroll_style(&ctx, &theme);
+        self.tick(&ctx);
+        self.shell = self.build_shell(&theme);
+
+        let splash_alpha = self.step_splash(&ctx);
+
+        let screen = ui.max_rect();
+        let p = ui.painter().clone();
+        let p = &p;
+        // A tela inicial só aparece depois que a animação de abertura termina
+        // (inclusive o fade final).
+        // No fade final a interface já vai sendo desenhada por baixo.
+        if let Some(a) = splash_alpha {
+            if a >= 1.0 {
+                self.paint_splash(p, screen, &theme, a);
+                return;
+            }
+        }
+        let look = self.look().clone_look();
+        let glass_strength = look.glass_opacity.clamp(0.0, 1.0);
+        if let Some(wallpaper) = &self.wallpaper {
+            let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
+            let (index, _) = wallpaper.frame_at(elapsed);
+            let texture = &wallpaper.frames[index];
+            let screen_aspect = screen.width() / screen.height().max(1.0);
+            let uv = if wallpaper.aspect >= screen_aspect {
+                let visible = (screen_aspect / wallpaper.aspect).clamp(0.0, 1.0);
+                let pad = (1.0 - visible) * 0.5;
+                Rect::from_min_max(Pos2::new(pad, 0.0), Pos2::new(1.0 - pad, 1.0))
+            } else {
+                let visible = (wallpaper.aspect / screen_aspect).clamp(0.0, 1.0);
+                let pad = (1.0 - visible) * 0.5;
+                Rect::from_min_max(Pos2::new(0.0, pad), Pos2::new(1.0, 1.0 - pad))
+            };
+            p.image(texture.id(), screen, uv, Color32::WHITE);
+        }
+        let dim = look.wallpaper_dim.clamp(0.0, 1.0);
+        let bg_alpha = if self.wallpaper.is_some() {
+            (dim * 255.0) as u8
+        } else if look.glass {
+            (30.0 + glass_strength * 190.0) as u8
+        } else {
+            255
+        };
+        let bg = match look.glass_color {
+            Some(c) if look.glass => mix(theme.bg, ui::rgb(c), 0.35),
+            _ => theme.bg,
+        };
+        p.rect_filled(screen, crate::ui::cr(0), alpha(bg, bg_alpha));
+        p.circle_filled(
+            Pos2::new(screen.right() - 100.0, screen.top()),
+            380.0,
+            alpha(theme.accent, 7),
+        );
+        if look.glass {
+            // Soft scrims keep text readable without blurring the wallpaper.
+            let bands = 10;
+            for i in 0..bands {
+                let t = i as f32 / bands as f32;
+                let band = Rect::from_min_max(
+                    Pos2::new(screen.left(), screen.top() + t * 66.0),
+                    Pos2::new(screen.right(), screen.top() + (i + 1) as f32 * 6.6 + 1.0),
+                );
+                let a = (45.0 * (1.0 - t) * glass_strength) as u8;
+                p.rect_filled(band, crate::ui::cr(0), alpha(theme.bg, a));
+            }
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(screen.left(), screen.bottom() - 30.0),
+                    screen.right_bottom(),
+                ),
+                crate::ui::cr(0),
+                alpha(theme.bg, (90.0 * glass_strength) as u8),
+            );
+        }
+
+        self.draw_header(ui, screen, &theme);
+
+        let pad = 20.0;
+        let header_bottom = screen.top() + 66.0;
+        let footer_h = 26.0;
+        let transport_h = 116.0;
+        let transport_top = screen.bottom() - footer_h - 10.0 - transport_h;
+        let transport = Rect::from_min_size(
+            Pos2::new(screen.left() + pad, transport_top),
+            Vec2::new(screen.width() - pad * 2.0, transport_h),
+        );
+        let intro_top = header_bottom + 8.0;
+        let intro_h = if screen.width() < 820.0 { 110.0 } else { 76.0 };
+        let content_top = intro_top + intro_h + 6.0;
+        let main_h = (transport_top - 18.0 - content_top).max(240.0);
+
+        // Cartão de conteúdo: mesma tinta da área geral (sidebar e fila).
+        let content_card = Rect::from_min_max(
+            Pos2::new(screen.left() + CONTENT_X - 12.0, intro_top - 6.0),
+            Pos2::new(screen.right() - RIGHT_PAD + 12.0, transport_top - 15.0),
+        );
+        self.paint_shell(p, content_card, crate::ui::cr(16), &theme);
+
+        self.draw_sidebar(ui, screen, transport_top - 14.0, &theme);
+        self.draw_page_intro(ui, screen, intro_top, intro_h, &theme);
+        match self.page {
+            Page::Home => {
+                self.draw_home(ui, screen, content_top, main_h, &theme, DOCK_W + 14.0);
+                let dock = Rect::from_min_max(
+                    Pos2::new(screen.right() - RIGHT_PAD - DOCK_W, content_top - 6.0),
+                    Pos2::new(screen.right() - RIGHT_PAD, content_top + main_h),
+                );
+                self.draw_dock(ui, dock, &theme);
+            }
+            Page::Search => self.draw_search(ui, screen, content_top, main_h, &theme),
+            Page::Artist => self.draw_artist(ui, screen, content_top, main_h, &theme),
+            Page::Album => self.draw_album(ui, screen, content_top, main_h, &theme),
+            Page::Playlist => self.draw_playlist(ui, screen, content_top, main_h, &theme),
+            Page::Playlists => self.draw_playlists_page(ui, screen, content_top, main_h, &theme),
+            Page::UserPlaylist => {
+                self.draw_user_playlist_page(ui, screen, content_top, main_h, &theme)
+            }
+            Page::Stats => self.draw_stats_page(ui, screen, content_top, main_h, &theme),
+            Page::Local | Page::Liked | Page::History | Page::Offline => {
+                self.draw_now_playing(ui, screen, content_top, main_h, &theme);
+                self.draw_table(ui, screen, content_top, main_h, &theme);
+            }
+        }
+        self.draw_transport(ui, screen, transport, &theme);
+        self.draw_footer(ui, screen, &theme);
+
+        if self.settings_open {
+            self.draw_settings(ui, &theme);
+        }
+        if self.connect_open {
+            self.draw_connect(ui, screen, &theme);
+        }
+        if self.immersive {
+            self.draw_immersive(ui, screen, &theme);
+        }
+        self.draw_context_menu(&ctx, &theme);
+        self.draw_playlist_dialog(&ctx, &theme);
+
+        if let Some(a) = splash_alpha {
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("splash"));
+            self.paint_splash(&ctx.layer_painter(layer), screen, &theme, a);
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_listening();
+        save_settings(&self.settings);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        let look = self.look();
+        let c = ui::rgb(look.background);
+        let [r, g, b, _] = c.to_normalized_gamma_f32();
+        if look.glass {
+            [r, g, b, 0.0]
+        } else {
+            [r, g, b, 1.0]
+        }
+    }
+}

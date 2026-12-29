@@ -34,10 +34,10 @@ pub(crate) fn paint_track_list(
         let resp = ui.interact(row, ui.scope_id().with((salt, i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let is_now = now_id == Some(track.id.as_str());
         if is_now {
-            p.rect_filled(row, egui::CornerRadius::same(8), alpha(theme.accent, 18));
-            p.rect_filled(Rect::from_min_max(Pos2::new(row.left(), row.center().y - 11.0), Pos2::new(row.left() + 3.0, row.center().y + 11.0)), egui::CornerRadius::same(2), theme.accent);
+            p.rect_filled(row, crate::ui::cr(8), alpha(theme.accent, 18));
+            p.rect_filled(Rect::from_min_max(Pos2::new(row.left(), row.center().y - 11.0), Pos2::new(row.left() + 3.0, row.center().y + 11.0)), crate::ui::cr(2), theme.accent);
         } else if resp.hovered() {
-            p.rect_filled(row, egui::CornerRadius::same(8), Color32::from_white_alpha(8));
+            p.rect_filled(row, crate::ui::cr(8), Color32::from_white_alpha(8));
         }
         let cy = row.center().y;
         text(&p, Pos2::new(row.left() + 7.0, cy - 6.5), if resp.hovered() { "▶".to_string() } else { format!("{:02}", i + 1) }, 9.5, Weight::Regular, if resp.hovered() { theme.accent } else { theme.text_faint });
@@ -45,7 +45,7 @@ pub(crate) fn paint_track_list(
         if let Some(cover) = covers.get(&track.id) {
             p.image(cover.texture.id(), art, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         } else {
-            p.rect_filled(art, egui::CornerRadius::same(6), theme.panel_hi);
+            p.rect_filled(art, crate::ui::cr(6), theme.panel_hi);
             icon(&p, art.center(), 12.0, Icon::Music, theme.text_faint, 1.3);
         }
         let title_x = row.left() + 64.0;
@@ -65,7 +65,7 @@ pub(crate) fn paint_track_list(
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tr("Mais opções"));
         if more_resp.hovered() {
-            p.rect_filled(more, egui::CornerRadius::same(7), Color32::from_white_alpha(14));
+            p.rect_filled(more, crate::ui::cr(7), Color32::from_white_alpha(14));
         }
         icon(&p, more.center(), 16.0, Icon::More, if more_resp.hovered() { theme.text } else { theme.text_faint }, 1.5);
         if more_resp.clicked() {
@@ -118,7 +118,7 @@ pub(crate) fn term_row(ui: &mut Ui, kind: Icon, term: &str, theme: &Theme) -> bo
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter().clone();
     if resp.hovered() {
-        p.rect_filled(row, egui::CornerRadius::same(9), Color32::from_white_alpha(14));
+        p.rect_filled(row, crate::ui::cr(9), Color32::from_white_alpha(14));
     }
     icon(&p, Pos2::new(row.left() + 18.0, row.center().y), 13.0, kind, theme.text_faint, 1.5);
     text(
@@ -147,7 +147,7 @@ pub(crate) fn rich_suggestion_row(
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter().clone();
     if resp.hovered() {
-        p.rect_filled(row, egui::CornerRadius::same(10), Color32::from_white_alpha(14));
+        p.rect_filled(row, crate::ui::cr(10), Color32::from_white_alpha(14));
     }
     let art = Rect::from_min_size(Pos2::new(row.left() + 6.0, row.center().y - 19.0), Vec2::splat(38.0));
     crate::paint::paint_cover(&p, art, cover, theme, fallback);

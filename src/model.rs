@@ -255,8 +255,77 @@ pub enum VisualizerStyle {
     Wave,
 }
 
+/// O que o botão de fechar da janela faz.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseAction {
+    /// Some a janela e fica só o ícone na bandeja.
+    #[default]
+    Tray,
+    Minimize,
+    Quit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SplashMode {
+    Full,
+    #[default]
+    Short,
+    Off,
+}
+
+/// Qualidade do áudio baixado do YouTube Music (consumo de banda).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioQuality {
+    Low,
+    Medium,
+    #[default]
+    High,
+}
+
+/// Aparência dos painéis quando o modo vidro está desligado.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelStyle {
+    #[default]
+    Gradient,
+    Solid,
+    Outline,
+    Amoled,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default)]
+    pub close_action: CloseAction,
+    #[serde(default)]
+    pub splash_mode: SplashMode,
+    #[serde(default)]
+    pub audio_quality: AudioQuality,
+    #[serde(default)]
+    pub panel_style: PanelStyle,
+    /// Cor do vidro; `None` segue o destaque/capa.
+    #[serde(default)]
+    pub glass_color: Option<[u8; 3]>,
+    /// Cor dos textos; `None` = padrão.
+    #[serde(default)]
+    pub text_color: Option<[u8; 3]>,
+    /// Família de fonte ("" = Outfit, a padrão).
+    #[serde(default)]
+    pub font_family: String,
+    #[serde(default = "default_one")]
+    pub ui_scale: f32,
+    /// Multiplica o arredondamento dos cantos (0 = retos).
+    #[serde(default = "default_one")]
+    pub corner_scale: f32,
+    /// Escurecimento sobre o papel de parede (0..1).
+    #[serde(default = "default_wallpaper_dim")]
+    pub wallpaper_dim: f32,
+    /// Quantidade de reverb (0 = desligado, 1 = máximo).
+    #[serde(default)]
+    pub reverb: f32,
     pub accent: [u8; 3],
     pub background: [u8; 3],
     pub scan_dirs: Vec<PathBuf>,
@@ -287,9 +356,6 @@ pub struct AppSettings {
     /// Normalização de volume (nivela o pico das faixas).
     #[serde(default)]
     pub normalize: bool,
-    /// Fechar a janela minimiza em vez de encerrar, mantendo a música.
-    #[serde(default = "default_true")]
-    pub minimize_on_close: bool,
     /// Álbuns/playlists salvos na biblioteca do YouTube Music.
     #[serde(default)]
     pub saved_collections: Vec<String>,
@@ -341,91 +407,14 @@ pub struct AppSettings {
     /// Barras de espectro ou forma de onda.
     #[serde(default)]
     pub visualizer_style: VisualizerStyle,
-    /// Suaviza a forma de onda (só no estilo onda). Desligado por padrão: onda "crua".
-    #[serde(default)]
-    pub visualizer_smooth: bool,
-
-    // ---------------- Personalização extra ----------------
-
-    /// Modo de exibição da interface: vidro, sólido, translúcido ou escuro.
-    #[serde(default = "default_display_mode")]
-    pub display_mode: DisplayMode,
-    /// Cor da tinta do vidro (só usada quando `display_mode` é Vidro).
-    #[serde(default = "default_glass_color")]
-    pub glass_color: [u8; 3],
-    /// Família de fonte da interface.
-    #[serde(default = "default_font")]
-    pub font: FontFamily,
-    /// Qualidade do áudio do YouTube Music (afeta o consumo de banda).
-    #[serde(default = "default_audio_quality")]
-    pub audio_quality: AudioQuality,
-    /// Efeito especial do equalizador/reprodução (nenhum, graves, desacelerado, reverb, ambos).
-    #[serde(default)]
-    pub audio_effect: AudioEffect,
 }
 
-fn default_display_mode() -> DisplayMode {
-    DisplayMode::Glass
+fn default_one() -> f32 {
+    1.0
 }
 
-fn default_glass_color() -> [u8; 3] {
-    [133, 255, 133]
-}
-
-fn default_font() -> FontFamily {
-    FontFamily::Outfit
-}
-
-fn default_audio_quality() -> AudioQuality {
-    AudioQuality::High
-}
-
-/// Modo de exibição da janela principal.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DisplayMode {
-    /// Painéis com efeito vidro sobre o papel de parede/fundo.
-    #[default]
-    Glass,
-    /// Painéis sólidos, sem vidro.
-    Solid,
-    /// Vidro mais leve, com cor de vidro visível.
-    Translucent,
-    /// Tudo escuro, sem efeito de vidro.
-    Dark,
-}
-
-/// Família de fonte usada na interface.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FontFamily {
-    #[default]
-    Outfit,
-    System,
-    Mono,
-}
-
-/// Qualidade do áudio streamado do YouTube Music. Afeta o bitrate pedido e,
-/// portanto, o consumo de banda.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AudioQuality {
-    Low,
-    Medium,
-    #[default]
-    High,
-}
-
-/// Efeito especial aplicado na reprodução (equalizador + velocidade).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AudioEffect {
-    #[default]
-    None,
-    BassBoost,
-    Slowed,
-    Reverb,
-    SlowedReverb,
+fn default_wallpaper_dim() -> f32 {
+    0.74
 }
 
 fn default_cache_limit() -> u64 {
@@ -452,6 +441,26 @@ fn default_glass_opacity() -> f32 {
     DEFAULT_GLASS_OPACITY
 }
 
+/// Campos de aparência copiados a cada quadro (sem clonar as listas).
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub glass: bool,
+    pub glass_opacity: f32,
+    pub glass_color: Option<[u8; 3]>,
+    pub wallpaper_dim: f32,
+}
+
+impl AppSettings {
+    pub fn clone_look(&self) -> Look {
+        Look {
+            glass: self.glass,
+            glass_opacity: self.glass_opacity,
+            glass_color: self.glass_color,
+            wallpaper_dim: self.wallpaper_dim,
+        }
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -469,7 +478,17 @@ impl Default for AppSettings {
             eq_enabled: false,
             eq_gains: [0.0; 10],
             normalize: false,
-            minimize_on_close: true,
+            close_action: CloseAction::Tray,
+            splash_mode: SplashMode::Short,
+            audio_quality: AudioQuality::High,
+            panel_style: PanelStyle::Gradient,
+            glass_color: None,
+            text_color: None,
+            font_family: String::new(),
+            ui_scale: 1.0,
+            corner_scale: 1.0,
+            wallpaper_dim: default_wallpaper_dim(),
+            reverb: 0.0,
             saved_collections: Vec::new(),
             followed_artists: Vec::new(),
             liked_migrated: false,
@@ -486,12 +505,6 @@ impl Default for AppSettings {
             visualizer_enabled: true,
             visualizer_fps: 0,
             visualizer_style: VisualizerStyle::Bars,
-            visualizer_smooth: false,
-            display_mode: default_display_mode(),
-            glass_color: default_glass_color(),
-            font: default_font(),
-            audio_quality: default_audio_quality(),
-            audio_effect: AudioEffect::None,
         }
     }
 }

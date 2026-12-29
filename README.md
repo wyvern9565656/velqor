@@ -128,7 +128,9 @@ Teclas de atalho configuráveis: tocar/pausar, faixa anterior/próxima, busca, a
 - Modo vidro com opacidade ajustável.
 - Papel de parede em PNG, JPG, WebP ou GIF (inclusive animado), também por arrastar e soltar.
 - Cores da interface que acompanham a capa da faixa.
-- Animação de abertura.
+- Animação de abertura (curta, completa ou desligada).
+- Estilos de painel: degradê, vidro (com cor própria), sólido, contorno e AMOLED.
+- Fonte do sistema, cor do texto, arredondamento dos cantos e escala da interface.
 
 ### Idiomas
 
@@ -140,7 +142,10 @@ Teclas de atalho configuráveis: tocar/pausar, faixa anterior/próxima, busca, a
 
 - **MPRIS:** controle por teclas de mídia, `playerctl`, Waybar e outros widgets.
 - **Discord Rich Presence:** faixa, capa e tempo, quando o Discord para desktop está aberto.
-- Opção de minimizar ao fechar a janela, mantendo a música.
+- Ao fechar: ir para a bandeja (StatusNotifierItem), minimizar ou encerrar. Na bandeja não há janela, só o player. Abrir o Velqor de novo traz a mesma instância.
+- Qualidade do áudio do YouTube Music: baixa, média ou alta.
+- Efeitos: bass boost, slowed, reverb, slowed + reverb e nightcore.
+- No GNOME, o ícone da bandeja precisa da extensão AppIndicator; no Waybar, do módulo `tray`.
 
 ## Instalação
 

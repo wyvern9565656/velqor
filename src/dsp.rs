@@ -24,6 +24,7 @@ pub struct EqParams {
     pub enabled: bool,
     pub gains: [f32; BAND_COUNT],
     pub normalize: bool,
+    pub reverb: f32,
     pub version: u64,
 }
 
@@ -33,14 +34,20 @@ impl EqParams {
             enabled: false,
             gains: [0.0; BAND_COUNT],
             normalize: false,
+            reverb: 0.0,
             version: 1,
         }
     }
 
-    pub fn set(&mut self, enabled: bool, gains: [f32; BAND_COUNT], normalize: bool) {
-        if self.enabled == enabled && self.gains == gains && self.normalize == normalize {
+    pub fn set(&mut self, enabled: bool, gains: [f32; BAND_COUNT], normalize: bool, reverb: f32) {
+        if self.enabled == enabled
+            && self.gains == gains
+            && self.normalize == normalize
+            && self.reverb == reverb
+        {
             return;
         }
+        self.reverb = reverb.clamp(0.0, 1.0);
         self.enabled = enabled;
         self.gains = gains;
         self.normalize = normalize;
@@ -99,7 +106,60 @@ impl Biquad {
     }
 }
 
-/// Aplica o EQ e a normalização de volume amostra a amostra.
+/// Filtro pente com amortecimento (parte do reverb estilo Freeverb).
+struct Comb {
+    buf: Vec<f32>,
+    pos: usize,
+    store: f32,
+}
+
+/// Filtro passa-tudo que espalha os ecos do pente.
+struct AllPass {
+    buf: Vec<f32>,
+    pos: usize,
+}
+
+/// Reverb de um canal: quatro pentes em paralelo e dois passa-tudo em série.
+struct Reverb {
+    combs: [Comb; 4],
+    passes: [AllPass; 2],
+}
+
+impl Reverb {
+    fn new(rate: u32, channel: usize) -> Self {
+        // Comprimentos clássicos do Freeverb (44,1 kHz); o canal direito é um
+        // pouco mais longo para abrir o estéreo.
+        let len = |base: usize| ((base + channel * 23) as u64 * rate as u64 / 44_100).max(1) as usize;
+        let comb = |n| Comb { buf: vec![0.0; len(n)], pos: 0, store: 0.0 };
+        let pass = |n| AllPass { buf: vec![0.0; len(n)], pos: 0 };
+        Self {
+            combs: [comb(1116), comb(1277), comb(1422), comb(1557)],
+            passes: [pass(556), pass(341)],
+        }
+    }
+
+    fn process(&mut self, x: f32, amount: f32) -> f32 {
+        let feedback = 0.74 + 0.14 * amount;
+        let mut wet = 0.0;
+        for comb in &mut self.combs {
+            let out = comb.buf[comb.pos];
+            comb.store = out * 0.7 + comb.store * 0.3;
+            comb.buf[comb.pos] = x + comb.store * feedback;
+            comb.pos = (comb.pos + 1) % comb.buf.len();
+            wet += out;
+        }
+        for pass in &mut self.passes {
+            let held = pass.buf[pass.pos];
+            pass.buf[pass.pos] = wet + held * 0.5;
+            pass.pos = (pass.pos + 1) % pass.buf.len();
+            wet = held - wet;
+        }
+        let mix = amount * 0.5;
+        (x * (1.0 - mix * 0.35) + wet * 0.22 * mix).clamp(-1.0, 1.0)
+    }
+}
+
+/// Aplica o EQ, o reverb e a normalização de volume amostra a amostra.
 pub struct EqSource<S> {
     inner: S,
     params: Arc<Mutex<EqParams>>,
@@ -110,6 +170,8 @@ pub struct EqSource<S> {
     version: u64,
     gain: Vec<f32>,
     env: Vec<f32>,
+    /// Criado só quando o reverb é ligado.
+    reverbs: Vec<Reverb>,
 }
 
 impl<S> EqSource<S>
@@ -128,6 +190,7 @@ where
             version: 0,
             gain: vec![1.0; channels],
             env: vec![0.0; channels],
+            reverbs: Vec::new(),
         }
     }
 
@@ -137,6 +200,7 @@ where
             self.filters = vec![[Biquad::identity(); BAND_COUNT]; channels];
             self.gain = vec![1.0; channels];
             self.env = vec![0.0; channels];
+            self.reverbs.clear();
             self.channels = channels as u16;
             self.rate = rate;
         }
@@ -163,9 +227,9 @@ where
         let rate = self.inner.sample_rate().max(1);
         let channels = self.inner.channels().max(1) as usize;
 
-        let (enabled, gains, normalize, version) = match self.params.lock() {
-            Ok(params) => (params.enabled, params.gains, params.normalize, params.version),
-            Err(_) => (false, [0.0; BAND_COUNT], false, self.version),
+        let (enabled, gains, normalize, reverb, version) = match self.params.lock() {
+            Ok(p) => (p.enabled, p.gains, p.normalize, p.reverb, p.version),
+            Err(_) => (false, [0.0; BAND_COUNT], false, 0.0, self.version),
         };
 
         if version != self.version || self.filters.len() != channels {
@@ -178,6 +242,15 @@ where
             for filter in &mut self.filters[channel] {
                 sample = filter.process(sample);
             }
+        }
+
+        if reverb > 0.001 {
+            if self.reverbs.len() != channels {
+                self.reverbs = (0..channels).map(|c| Reverb::new(rate, c)).collect();
+            }
+            sample = self.reverbs[channel].process(sample, reverb);
+        } else if !self.reverbs.is_empty() {
+            self.reverbs.clear();
         }
 
         if normalize {
@@ -233,191 +306,28 @@ where
             for env in &mut self.env {
                 *env = 0.0;
             }
+            self.reverbs.clear();
         }
         result
     }
 }
 
-// ---------------------------------------------------------------------
-// Reverb simples: linhas de atraso (comb filters) por canal com feedback
-// e mistura seco/úmido. Usado pelo efeito "reverb" e "slowed + reverb".
-// ---------------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Parâmetros do reverb. `mix` é a proporção do sinal úmido (0..1).
-#[derive(Clone, Copy, Debug)]
-pub struct ReverbParams {
-    pub enabled: bool,
-    /// Tamanho da "sala": maior = atraso mais longo (ms).
-    pub room_size: f32,
-    /// Amortecimento das reflexões (0..1, mais alto = mais curto).
-    pub damp: f32,
-    /// Proporção do sinal com reverb misturado ao original (0..1).
-    pub mix: f32,
-    /// Ganho do sinal úmido.
-    pub wet_level: f32,
-    /// Sobe a cada mudança, para o filtro recalcular coeficientes.
-    pub version: u64,
-}
-
-impl Default for ReverbParams {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            room_size: 120.0,
-            damp: 0.5,
-            mix: 0.0,
-            wet_level: 0.6,
-            version: 1,
-        }
-    }
-}
-
-impl ReverbParams {
-    pub fn preset_light() -> Self {
-        Self {
-            enabled: true,
-            room_size: 120.0,
-            damp: 0.5,
-            mix: 0.35,
-            wet_level: 0.6,
-            version: 1,
-        }
-    }
-    pub fn preset_heavy() -> Self {
-        Self {
-            enabled: true,
-            room_size: 260.0,
-            damp: 0.35,
-            mix: 0.55,
-            wet_level: 0.8,
-            version: 1,
-        }
-    }
-}
-
-/// Fonte que envolve outra fonte e adiciona reverberação simples.
-/// Cada canal tem seu próprio buffer de atraso com feedback.
-pub struct ReverbSource<S> {
-    inner: S,
-    params: Arc<Mutex<ReverbParams>>,
-    buffers: Vec<Vec<f32>>,
-    write_pos: usize,
-    version: u64,
-    rate: u32,
-    channels: usize,
-}
-
-impl<S: Source<Item = f32>> ReverbSource<S> {
-    pub fn new(inner: S, params: Arc<Mutex<ReverbParams>>) -> Self {
-        let channels = inner.channels().max(1) as usize;
-        Self {
-            inner,
-            params,
-            buffers: vec![vec![0.0; 0]; channels],
-            write_pos: 0,
-            version: 0,
-            rate: 0,
-            channels,
-        }
-    }
-
-    fn ensure_buffers(&mut self, rate: u32) {
-        if self.rate == rate && self.buffers.iter().all(|b| !b.is_empty()) {
-            return;
-        }
-        self.rate = rate;
-        // Atraso de até ~300 ms, baseado no room_size dos parâmetros.
-        let max_delay_ms = 300.0;
-        let delay_samples = (rate as f32 * max_delay_ms / 1000.0) as usize;
-        self.buffers = vec![vec![0.0; delay_samples.max(1)]; self.channels];
-        self.write_pos = 0;
-    }
-}
-
-impl<S> Iterator for ReverbSource<S>
-where
-    S: Source<Item = f32>,
-{
-    type Item = f32;
-
-    fn next(&mut self) -> Option<f32> {
-        let sample = self.inner.next()?;
-        let rate = self.inner.sample_rate().max(1);
-        let channels = self.inner.channels().max(1) as usize;
-
-        let (enabled, room_size, damp, mix, wet_level, version) =
-            match self.params.lock() {
-                Ok(p) => (
-                    p.enabled,
-                    p.room_size,
-                    p.damp,
-                    p.mix,
-                    p.wet_level,
-                    p.version,
-                ),
-                Err(_) => (false, 120.0, 0.5, 0.0, 0.6, self.version),
-            };
-
-        if version != self.version || self.rate != rate {
-            self.version = version;
-            self.ensure_buffers(rate);
-        }
-
-        if !enabled || self.buffers.is_empty() {
-            return Some(sample);
-        }
-
-        let channel = self.write_pos % channels;
-        let delay_ms = room_size.clamp(40.0, 300.0);
-        let delay_samples = ((rate as f32 * delay_ms / 1000.0) as usize).max(1);
-        let buf_len = self.buffers[channel].len();
-        let read_pos = (self.write_pos + buf_len - delay_samples.min(buf_len)) % buf_len;
-
-        let delayed = self.buffers[channel][read_pos];
-        // Feedback amortecido.
-        let feedback = delayed * (1.0 - damp) * 0.6;
-        self.buffers[channel][self.write_pos % buf_len] = sample + feedback;
-
-        let wet = delayed * wet_level;
-        let out = sample * (1.0 - mix) + wet * mix;
-
-        self.write_pos = self.write_pos.wrapping_add(1);
-        Some(out.clamp(-1.0, 1.0))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
-}
-
-impl<S> Source for ReverbSource<S>
-where
-    S: Source<Item = f32>,
-{
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
-    }
-
-    fn channels(&self) -> u16 {
-        self.inner.channels()
-    }
-
-    fn sample_rate(&self) -> u32 {
-        self.inner.sample_rate()
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        self.inner.total_duration()
-    }
-
-    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        let result = self.inner.try_seek(pos);
-        if result.is_ok() {
-            for buf in &mut self.buffers {
-                buf.fill(0.0);
+    #[test]
+    fn reverb_deixa_cauda_sem_estourar() {
+        let mut reverb = Reverb::new(44_100, 0);
+        let mut tail = 0.0f32;
+        for i in 0..44_100 {
+            let x = if i < 100 { 0.9 } else { 0.0 };
+            let y = reverb.process(x, 1.0);
+            assert!(y.abs() <= 1.0);
+            if i > 4_000 {
+                tail += y.abs();
             }
-            self.write_pos = 0;
         }
-        result
+        assert!(tail > 0.1);
     }
 }

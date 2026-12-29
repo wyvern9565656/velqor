@@ -1,8 +1,8 @@
 //! Janela de ajustes: estrutura e abas Biblioteca/Áudio.
 
 use crate::i18n::tr;
-use crate::model::{AudioEffect, AudioQuality};
 use super::*;
+use crate::model::AudioQuality;
 
 impl VelqorApp {
 
@@ -39,7 +39,7 @@ impl VelqorApp {
 
                 let sidebar =
                     Rect::from_min_max(rect.min, Pos2::new(rect.left() + 202.0, rect.bottom()));
-                p.rect_filled(sidebar, CornerRadius::same(14), shell_theme.panel);
+                p.rect_filled(sidebar, crate::ui::cr(14), shell_theme.panel);
                 p.vline(
                     sidebar.right(),
                     sidebar.y_range(),
@@ -57,11 +57,12 @@ impl VelqorApp {
 
                 let tabs = [
                     (Tab::Appearance, tr("Aparência"), Icon::Gear),
+                    (Tab::Personalize, tr("Personalizar"), Icon::Gear),
                     (Tab::Library, tr("Biblioteca"), Icon::Folder),
                     (Tab::Equalizer, tr("Equalizador"), Icon::Equalizer),
                     (Tab::Audio, tr("Áudio"), Icon::Volume),
-                    (Tab::Visualizer, tr("Visualizador"), Icon::Visualizer),
-                    (Tab::Discord, tr("Discord"), Icon::Discord),
+                    (Tab::Visualizer, tr("Visualizador"), Icon::Equalizer),
+                    (Tab::Discord, tr("Discord"), Icon::Music),
                     (Tab::Cache, tr("Cache"), Icon::Offline),
                     (Tab::Shortcuts, tr("Atalhos"), Icon::Keyboard),
                     (Tab::Language, tr("Idioma"), Icon::Globe),
@@ -78,11 +79,11 @@ impl VelqorApp {
                         .interact(tab_rect, id, Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     if active {
-                        p.rect_filled(tab_rect, CornerRadius::same(8), shell_theme.accent_soft);
+                        p.rect_filled(tab_rect, crate::ui::cr(8), shell_theme.accent_soft);
                     } else if resp.hovered() {
                         p.rect_filled(
                             tab_rect,
-                            CornerRadius::same(8),
+                            crate::ui::cr(8),
                             Color32::from_white_alpha(6),
                         );
                     }
@@ -117,7 +118,7 @@ impl VelqorApp {
                     if resp.clicked() {
                         new_tab = Some(tab);
                     }
-                    ty += 44.0;
+                    ty += 42.0;
                 }
 
                 let content =
@@ -144,6 +145,7 @@ impl VelqorApp {
                 let cy = content.top() + 26.0;
                 let (title, subtitle) = match self.tab {
                     Tab::Appearance => (tr("Aparência"), tr("Cores e identidade visual do player")),
+                    Tab::Personalize => (tr("Personalizar"), tr("Estilo, fonte e comportamento da janela")),
                     Tab::Library => (tr("Biblioteca"), tr("Pastas e fontes da sua música")),
                     Tab::Equalizer => (tr("Equalizador"), tr("Ajuste fino do som e volume")),
                     Tab::Audio => (tr("Áudio"), tr("Saída e volume do player")),
@@ -200,6 +202,7 @@ impl VelqorApp {
                             reset = true;
                         }
                     }
+                    Tab::Personalize => self.draw_personalize_tab(ui, body, &shell_theme),
                     Tab::Library => {
                         let (s, a, r) = self.draw_library_tab(ui, body, &shell_theme);
                         scan |= s;
@@ -211,32 +214,8 @@ impl VelqorApp {
                     Tab::Equalizer => {
                         if crate::eq::draw_tab(ui, body, &shell_theme, &mut self.draft) {
                             if let Some(a) = &self.audio {
-                                // Aplica o efeito especial (bass boost usa curva dedicada).
-                                let eq_gains = if self.draft.audio_effect == AudioEffect::BassBoost {
-                                    crate::eq::BASS_BOOST_GAINS
-                                } else {
-                                    self.draft.eq_gains
-                                };
-                                a.set_eq(
-                                    self.draft.eq_enabled,
-                                    eq_gains,
-                                    self.draft.normalize,
-                                );
-                                // Aplica o efeito especial (velocidade + reverb).
-                                let (speed, reverb) = match self.draft.audio_effect {
-                                    AudioEffect::None => (1.0, false),
-                                    AudioEffect::BassBoost => (1.0, false),
-                                    AudioEffect::Slowed => (0.8, false),
-                                    AudioEffect::Reverb => (1.0, true),
-                                    AudioEffect::SlowedReverb => (0.8, true),
-                                };
-                                a.set_speed(speed);
-                                let rp = if reverb {
-                                    crate::dsp::ReverbParams::preset_heavy()
-                                } else {
-                                    crate::dsp::ReverbParams::default()
-                                };
-                                a.set_reverb(rp.enabled, rp.room_size, rp.damp, rp.mix, rp.wet_level);
+                                a.set_eq(&self.draft);
+                                a.set_speed(self.draft.playback_speed);
                             }
                         }
                     }
@@ -267,7 +246,7 @@ impl VelqorApp {
                 if reset_resp.hovered() {
                     p.rect_filled(
                         reset_rect,
-                        CornerRadius::same(8),
+                        crate::ui::cr(8),
                         Color32::from_white_alpha(6),
                     );
                 }
@@ -328,6 +307,15 @@ impl VelqorApp {
             self.draft.glass_opacity = DEFAULT_GLASS_OPACITY;
             self.draft.dynamic_colors = true;
             self.draft.logo_color = None;
+            self.draft.panel_style = Default::default();
+            self.draft.glass_color = None;
+            self.draft.text_color = None;
+            self.draft.font_family.clear();
+            self.draft.corner_scale = 1.0;
+            self.draft.ui_scale = 1.0;
+            self.draft.wallpaper_dim = 0.74;
+            self.glass_hex.clear();
+            self.text_hex.clear();
             self.accent_hex = hex(DEFAULT_ACCENT);
             self.bg_hex = hex(DEFAULT_BACKGROUND);
             self.set_status(tr("Tema padrão restaurado"));
@@ -408,11 +396,11 @@ impl VelqorApp {
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if scan_resp.hovered() {
-            p.rect_filled(scan_rect, CornerRadius::same(8), theme.panel_hi);
+            p.rect_filled(scan_rect, crate::ui::cr(8), theme.panel_hi);
         }
         p.rect_stroke(
             scan_rect,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             Stroke::new(1.0, theme.border),
             StrokeKind::Inside,
         );
@@ -447,7 +435,7 @@ impl VelqorApp {
             );
             p.rect(
                 card,
-                CornerRadius::same(8),
+                crate::ui::cr(8),
                 theme.panel_hi,
                 Stroke::new(1.0, theme.border_soft),
                 StrokeKind::Inside,
@@ -509,7 +497,7 @@ impl VelqorApp {
         let drop = Rect::from_min_size(Pos2::new(body.left(), drop_y), Vec2::new(w, drop_h));
         p.rect(
             drop,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             Color32::TRANSPARENT,
             Stroke::new(1.0, theme.border),
             StrokeKind::Inside,
@@ -537,7 +525,7 @@ impl VelqorApp {
         if !self.add_folder_focus && self.add_folder.is_empty() {
             p.rect(
                 input,
-                CornerRadius::same(6),
+                crate::ui::cr(6),
                 theme.panel,
                 Stroke::new(1.0, theme.border_soft),
                 StrokeKind::Inside,
@@ -558,7 +546,7 @@ impl VelqorApp {
         } else {
             p.rect(
                 input,
-                CornerRadius::same(6),
+                crate::ui::cr(6),
                 theme.panel,
                 Stroke::new(1.0, theme.border),
                 StrokeKind::Inside,
@@ -624,7 +612,7 @@ impl VelqorApp {
         );
         p.rect(
             card,
-            CornerRadius::same(8),
+            crate::ui::cr(8),
             theme.panel_hi,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -672,9 +660,9 @@ impl VelqorApp {
             theme.accent,
         );
         let bar = Rect::from_min_size(Pos2::new(body.left(), vy + 26.0), Vec2::new(w, 4.0));
-        p.rect_filled(bar, CornerRadius::same(2), theme.panel_hi);
+        p.rect_filled(bar, crate::ui::cr(2), theme.panel_hi);
         let fill = Rect::from_min_size(bar.min, Vec2::new(bar.width() * self.volume, 4.0));
-        p.rect_filled(fill, CornerRadius::same(2), theme.accent);
+        p.rect_filled(fill, crate::ui::cr(2), theme.accent);
         p.circle_filled(
             Pos2::new(bar.left() + bar.width() * self.volume, bar.center().y),
             6.0,
@@ -692,80 +680,8 @@ impl VelqorApp {
             }
         }
 
-        // Qualidade do áudio do YouTube Music (afeta o consumo de banda).
-        let qy = vy + 62.0;
-        text(
-            p,
-            Pos2::new(body.left(), qy),
-            tr("Qualidade do áudio"),
-            10.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        let qualities = [
-            (AudioQuality::Low, tr("Baixa")),
-            (AudioQuality::Medium, tr("Média")),
-            (AudioQuality::High, tr("Alta")),
-        ];
-        let mut qx = body.left();
-        for (quality, label) in qualities {
-            let label_w = p
-                .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
-                .size()
-                .x
-                + 22.0;
-            let r = Rect::from_min_size(Pos2::new(qx, qy + 16.0), Vec2::new(label_w, 22.0));
-            let active = self.settings.audio_quality == quality;
-            let hovered = ui
-                .interact(
-                    r,
-                    ui.scope_id().with(("audio-quality", format!("{:?}", quality))),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .hovered();
-            p.rect(
-                r,
-                CornerRadius::same(6),
-                if active {
-                    alpha(theme.accent, 40)
-                } else if hovered {
-                    Color32::from_white_alpha(10)
-                } else {
-                    theme.panel_hi
-                },
-                Stroke::new(
-                    1.0,
-                    if active { alpha(theme.accent, 160) } else { theme.border_soft },
-                ),
-                StrokeKind::Inside,
-            );
-            ui::text_center(
-                p,
-                r.center(),
-                label,
-                9.0,
-                Weight::Medium,
-                if active { theme.accent } else { theme.text_dim },
-            );
-            if hovered && ui.input(|i| i.pointer.any_click()) {
-                if self.settings.audio_quality != quality {
-                    self.settings.audio_quality = quality;
-                }
-            }
-            qx += label_w + 6.0;
-        }
-        text(
-            p,
-            Pos2::new(body.left(), qy + 44.0),
-            tr("Afeta o consumo de banda do YouTube Music"),
-            9.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
-
         // Velocidade de reprodução.
-        let sy = qy + 62.0;
+        let sy = vy + 62.0;
         text(
             p,
             Pos2::new(body.left(), sy),
@@ -777,24 +693,24 @@ impl VelqorApp {
         text_right(
             p,
             Pos2::new(body.right(), sy),
-            format!("{:.2}x", self.settings.playback_speed),
+            format!("{:.2}x", self.look().playback_speed),
             10.5,
             Weight::Medium,
             theme.accent,
         );
         let sbar = Rect::from_min_size(Pos2::new(body.left(), sy + 26.0), Vec2::new(w, 4.0));
-        p.rect_filled(sbar, CornerRadius::same(2), theme.panel_hi);
+        p.rect_filled(sbar, crate::ui::cr(2), theme.panel_hi);
         let sfill = Rect::from_min_size(
             sbar.min,
             Vec2::new(
-                sbar.width() * ((self.settings.playback_speed - 0.5) / 1.5),
+                sbar.width() * ((self.look().playback_speed - 0.5) / 1.5),
                 4.0,
             ),
         );
-        p.rect_filled(sfill, CornerRadius::same(2), theme.accent);
+        p.rect_filled(sfill, crate::ui::cr(2), theme.accent);
         p.circle_filled(
             Pos2::new(
-                sbar.left() + sbar.width() * ((self.settings.playback_speed - 0.5) / 1.5),
+                sbar.left() + sbar.width() * ((self.look().playback_speed - 0.5) / 1.5),
                 sbar.center().y,
             ),
             6.0,
@@ -850,7 +766,7 @@ impl VelqorApp {
                 .hovered();
             p.rect(
                 r,
-                CornerRadius::same(6),
+                crate::ui::cr(6),
                 if hovered {
                     Color32::from_white_alpha(8)
                 } else {
@@ -880,7 +796,7 @@ impl VelqorApp {
         let resp = ui.interact(cancel, ui.scope_id().with("sleep-cancel"), Sense::click());
         p.rect(
             cancel,
-            CornerRadius::same(6),
+            crate::ui::cr(6),
             if resp.hovered() {
                 Color32::from_white_alpha(8)
             } else {
@@ -901,27 +817,42 @@ impl VelqorApp {
             self.sleep_deadline = None;
         }
 
-        let note = Rect::from_min_size(Pos2::new(body.left(), ty + 62.0), Vec2::new(w, 54.0));
-        p.rect(
-            note,
-            CornerRadius::same(8),
-            Color32::TRANSPARENT,
-            Stroke::new(1.0, theme.border_soft),
-            StrokeKind::Inside,
-        );
+        // Qualidade do streaming (consumo de banda).
+        let qy = ty + 68.0;
+        text(p, Pos2::new(body.left(), qy), tr("Qualidade de áudio (YouTube Music)"), 10.5, Weight::Medium, theme.text_dim);
+        let options = [
+            (AudioQuality::Low, tr("Baixa"), "~0,4 MB/min"),
+            (AudioQuality::Medium, tr("Média"), "~0,6 MB/min"),
+            (AudioQuality::High, tr("Alta"), "~1 MB/min"),
+        ];
+        let each = (w - 16.0) / 3.0;
+        for (i, (quality, label, usage)) in options.into_iter().enumerate() {
+            let r = Rect::from_min_size(
+                Pos2::new(body.left() + i as f32 * (each + 8.0), qy + 22.0),
+                Vec2::new(each, 42.0),
+            );
+            let active = self.draft.audio_quality == quality;
+            let resp = ui
+                .interact(r, ui.scope_id().with(("quality", i)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            p.rect(
+                r,
+                crate::ui::cr(8),
+                if active { theme.accent_soft } else { theme.panel_hi },
+                Stroke::new(1.0, if active { theme.accent } else { theme.border_soft }),
+                StrokeKind::Inside,
+            );
+            text_center(p, Pos2::new(r.center().x, r.top() + 14.0), label, 11.0, Weight::Medium, theme.text);
+            text_center(p, Pos2::new(r.center().x, r.top() + 30.0), usage, 9.0, Weight::Regular, theme.text_faint);
+            if resp.clicked() {
+                self.draft.audio_quality = quality;
+            }
+        }
         text(
             p,
-            Pos2::new(note.left() + 16.0, note.top() + 13.0),
-            tr("Dica"),
-            9.5,
-            Weight::SemiBold,
-            theme.accent,
-        );
-        text(
-            p,
-            Pos2::new(note.left() + 16.0, note.top() + 30.0),
-            tr("Use a roda do mouse sobre o volume para ajustes rápidos."),
-            9.5,
+            Pos2::new(body.left(), qy + 72.0),
+            tr("Vale para as próximas faixas baixadas. As que já estão no cache não mudam."),
+            9.0,
             Weight::Regular,
             theme.text_faint,
         );

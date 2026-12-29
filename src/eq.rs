@@ -5,9 +5,9 @@
 
 use crate::i18n::tr;
 use crate::dsp::{BAND_COUNT, BAND_LABELS};
-use crate::model::{AppSettings, AudioEffect};
-use crate::ui::{self, alpha, Icon, Theme, Weight};
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use crate::model::AppSettings;
+use crate::ui::{self, Icon, Theme, Weight};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 const PRESETS: [(&str, [f32; BAND_COUNT]); 6] = [
     ("Plano", [0.0; BAND_COUNT]),
@@ -18,8 +18,73 @@ const PRESETS: [(&str, [f32; BAND_COUNT]); 6] = [
     ("Eletrônico", [6.0, 5.0, 2.0, 0.5, -1.0, 1.5, 3.0, 4.0, 5.0, 4.5]),
 ];
 
-/// Curva dedicada do efeito Bass Boost (mais agressiva que um preset comum).
-pub(crate) const BASS_BOOST_GAINS: [f32; BAND_COUNT] = [11.0, 9.0, 7.0, 4.0, 1.0, -2.0, -3.0, -2.0, 0.0, 2.0];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Effect {
+    Normal,
+    BassBoost,
+    Slowed,
+    Reverb,
+    SlowedReverb,
+    Nightcore,
+}
+
+impl Effect {
+    const ALL: [Effect; 6] = [
+        Effect::Normal,
+        Effect::BassBoost,
+        Effect::Slowed,
+        Effect::Reverb,
+        Effect::SlowedReverb,
+        Effect::Nightcore,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Effect::Normal => "Normal",
+            Effect::BassBoost => "Bass boost",
+            Effect::Slowed => "Slowed",
+            Effect::Reverb => "Reverb",
+            Effect::SlowedReverb => "Slowed + Reverb",
+            Effect::Nightcore => "Nightcore",
+        }
+    }
+
+    /// (velocidade, reverb, graves reforçados)
+    fn values(self) -> (f32, f32, bool) {
+        match self {
+            Effect::Normal => (1.0, 0.0, false),
+            Effect::BassBoost => (1.0, 0.0, true),
+            Effect::Slowed => (0.85, 0.0, false),
+            Effect::Reverb => (1.0, 0.55, false),
+            Effect::SlowedReverb => (0.85, 0.55, false),
+            Effect::Nightcore => (1.2, 0.0, false),
+        }
+    }
+}
+
+const BASS_BOOST: [f32; BAND_COUNT] = [9.0, 8.0, 6.0, 3.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
+
+fn apply_effect(s: &mut AppSettings, effect: Effect) {
+    let (speed, reverb, bass) = effect.values();
+    s.playback_speed = speed;
+    s.reverb = reverb;
+    if bass {
+        s.eq_gains = BASS_BOOST;
+        s.eq_enabled = true;
+    } else if s.eq_gains == BASS_BOOST {
+        // Só desfaz a curva que o próprio efeito colocou.
+        s.eq_gains = [0.0; BAND_COUNT];
+        s.eq_enabled = false;
+    }
+}
+
+fn current_effect(s: &AppSettings) -> Option<Effect> {
+    let boosted = s.eq_enabled && s.eq_gains == BASS_BOOST;
+    Effect::ALL.into_iter().find(|e| {
+        let (speed, reverb, bass) = e.values();
+        (s.playback_speed - speed).abs() < 0.001 && (s.reverb - reverb).abs() < 0.001 && boosted == bass
+    })
+}
 
 pub(crate) fn draw_tab(
     ui: &mut Ui,
@@ -50,7 +115,7 @@ pub(crate) fn draw_tab(
     let on = settings.eq_enabled;
     p.rect_filled(
         switch,
-        CornerRadius::same(12),
+        crate::ui::cr(12),
         if on {
             theme.accent
         } else {
@@ -85,7 +150,7 @@ pub(crate) fn draw_tab(
     );
     p.rect(
         sliders,
-        CornerRadius::same(10),
+        crate::ui::cr(10),
         theme.panel_hi,
         Stroke::new(1.0, theme.border_soft),
         StrokeKind::Inside,
@@ -106,7 +171,7 @@ pub(crate) fn draw_tab(
         let dim = !on;
         p.rect_filled(
             track,
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             if dim {
                 Color32::from_white_alpha(6)
             } else {
@@ -125,7 +190,7 @@ pub(crate) fn draw_tab(
         );
         p.rect_filled(
             fill,
-            CornerRadius::same(2),
+            crate::ui::cr(2),
             if dim {
                 theme.text_faint
             } else {
@@ -211,7 +276,7 @@ pub(crate) fn draw_tab(
             .hovered();
         p.rect(
             r,
-            CornerRadius::same(6),
+            crate::ui::cr(6),
             if hovered {
                 theme.accent_soft
             } else {
@@ -228,117 +293,15 @@ pub(crate) fn draw_tab(
         bx += w + 6.0;
     }
 
-    // ================= Efeitos de reprodução =================
-    let ey = py + 34.0;
-    let effect_row = Rect::from_min_size(
-        Pos2::new(body.left(), ey),
-        Vec2::new(body.width(), 66.0),
-    );
-    p.rect(
-        effect_row,
-        CornerRadius::same(8),
-        theme.panel_hi,
-        Stroke::new(1.0, theme.border_soft),
-        StrokeKind::Inside,
-    );
-    ui::icon(
-        p,
-        Pos2::new(effect_row.left() + 22.0, effect_row.top() + 16.0),
-        16.0,
-        Icon::Visualizer,
-        if settings.audio_effect != AudioEffect::None {
-            theme.accent
-        } else {
-            theme.text_dim
-        },
-        1.6,
-    );
-    ui::text(
-        p,
-        Pos2::new(effect_row.left() + 46.0, effect_row.top() + 10.0),
-        tr("Efeito de reprodução"),
-        10.5,
-        Weight::Medium,
-        theme.text,
-    );
-    ui::text(
-        p,
-        Pos2::new(effect_row.left() + 46.0, effect_row.top() + 28.0),
-        tr("Grave reforçado, desacelerado, reverb ou ambos"),
-        9.0,
-        Weight::Regular,
-        theme.text_faint,
-    );
-    let effect_options = [
-        (AudioEffect::None, tr("Nenhum")),
-        (AudioEffect::BassBoost, tr("Bass Boost")),
-        (AudioEffect::Slowed, tr("Slowed")),
-        (AudioEffect::Reverb, tr("Reverb")),
-        (AudioEffect::SlowedReverb, tr("Slowed + Reverb")),
-    ];
-    let mut ex = effect_row.right() - 14.0;
-    let btn_w = 96.0;
-    let btn_h = 34.0;
-    let btn_y = effect_row.center().y - btn_h / 2.0;
-    for (effect, label) in effect_options {
-        let label_w = p
-            .layout_no_wrap(label.to_string(), ui::font(9.0, Weight::Regular), theme.text)
-            .size()
-            .x
-            + 14.0;
-        let w = label_w.max(btn_w);
-        ex -= w + 8.0;
-        let r = Rect::from_min_size(Pos2::new(ex, btn_y), Vec2::new(w, btn_h));
-        let active = settings.audio_effect == effect;
-        let hovered = ui
-            .interact(
-                r,
-                ui.scope_id().with(("audio-effect", format!("{:?}", effect))),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .hovered();
-        p.rect(
-            r,
-            CornerRadius::same(8),
-            if active {
-                alpha(theme.accent, 40)
-            } else if hovered {
-                Color32::from_white_alpha(10)
-            } else {
-                theme.panel_hi
-            },
-            Stroke::new(
-                1.0,
-                if active { alpha(theme.accent, 180) } else { theme.border_soft },
-            ),
-            StrokeKind::Inside,
-        );
-        ui::text_center(
-            p,
-            r.center(),
-            label,
-            9.5,
-            Weight::Medium,
-            if active { theme.accent } else { theme.text_dim },
-        );
-        if hovered && ui.input(|i| i.pointer.any_click()) {
-            if settings.audio_effect != effect {
-                settings.audio_effect = effect;
-                changed = true;
-            }
-        }
-    }
-
-    // ================= Normalização de volume =================
-    let ny = ey + 86.0;
+    // Normalização de volume.
+    let ny = py + 34.0;
     let normal = Rect::from_min_size(
         Pos2::new(body.left(), ny),
         Vec2::new(body.width(), 46.0),
     );
     p.rect(
         normal,
-        CornerRadius::same(8),
+        crate::ui::cr(8),
         theme.panel_hi,
         Stroke::new(1.0, theme.border_soft),
         StrokeKind::Inside,
@@ -381,7 +344,7 @@ pub(crate) fn draw_tab(
     let non = settings.normalize;
     p.rect_filled(
         nswitch,
-        CornerRadius::same(12),
+        crate::ui::cr(12),
         if non {
             theme.accent
         } else {
@@ -401,76 +364,50 @@ pub(crate) fn draw_tab(
         changed = true;
     }
 
-    // Fechar minimizando (mantém a música tocando).
-    let my = ny + 54.0;
-    let close_row = Rect::from_min_size(
-        Pos2::new(body.left(), my),
-        Vec2::new(body.width(), 46.0),
-    );
-    p.rect(
-        close_row,
-        CornerRadius::same(8),
-        theme.panel_hi,
-        Stroke::new(1.0, theme.border_soft),
-        StrokeKind::Inside,
-    );
-    ui::icon(
-        p,
-        Pos2::new(close_row.left() + 22.0, close_row.center().y),
-        14.0,
-        Icon::Close,
-        if settings.minimize_on_close {
-            theme.accent
-        } else {
-            theme.text_dim
-        },
-        1.6,
-    );
-    ui::text(
-        p,
-        Pos2::new(close_row.left() + 42.0, close_row.top() + 9.0),
-        tr("Fechar minimizando"),
-        10.5,
-        Weight::Medium,
-        theme.text,
-    );
-    ui::text(
-        p,
-        Pos2::new(close_row.left() + 42.0, close_row.top() + 25.0),
-        tr("Ao fechar, a janela minimiza e a música continua"),
-        9.0,
-        Weight::Regular,
-        theme.text_faint,
-    );
-    let mswitch = Rect::from_center_size(
-        Pos2::new(close_row.right() - 26.0, close_row.center().y),
-        Vec2::new(44.0, 24.0),
-    );
-    let mresp = ui
-        .interact(mswitch, ui.scope_id().with("eq-minimize"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let mon = settings.minimize_on_close;
-    p.rect_filled(
-        mswitch,
-        CornerRadius::same(12),
-        if mon {
-            theme.accent
-        } else {
-            theme.panel_hi
-        },
-    );
-    p.circle_filled(
-        Pos2::new(
-            mswitch.left() + if mon { 32.0 } else { 12.0 },
-            mswitch.center().y,
-        ),
-        8.0,
-        if mon { theme.text } else { theme.text_dim },
-    );
-    if mresp.clicked() {
-        settings.minimize_on_close = !settings.minimize_on_close;
-        changed = true;
+    // Efeitos prontos (velocidade, reverb e graves).
+    let fy = ny + 58.0;
+    ui::text(p, Pos2::new(body.left(), fy), tr("Efeitos"), 10.0, Weight::Medium, theme.text_dim);
+    let active = current_effect(settings);
+    let mut bx = body.left();
+    for effect in Effect::ALL {
+        let label = tr(effect.label());
+        let w = p
+            .layout_no_wrap(label.to_string(), ui::font(9.5, Weight::Regular), theme.text)
+            .size()
+            .x
+            + 20.0;
+        let r = Rect::from_min_size(Pos2::new(bx, fy + 18.0), Vec2::new(w, 26.0));
+        let resp = ui
+            .interact(r, ui.scope_id().with(("fx", effect.label())), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let selected = active == Some(effect);
+        p.rect(
+            r,
+            crate::ui::cr(6),
+            if selected || resp.hovered() { theme.accent_soft } else { theme.panel_hi },
+            Stroke::new(1.0, if selected { theme.accent } else { theme.border_soft }),
+            StrokeKind::Inside,
+        );
+        ui::text_center(p, r.center(), label, 9.5, Weight::Regular, theme.text);
+        if resp.clicked() {
+            apply_effect(settings, effect);
+            changed = true;
+        }
+        bx += w + 6.0;
     }
+    let ry = fy + 52.0;
+    let slider = Rect::from_min_size(Pos2::new(body.left(), ry), Vec2::new(body.width(), 20.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(slider), |ui| {
+        ui.spacing_mut().slider_width = 260.0;
+        ui.visuals_mut().override_text_color = Some(theme.text_dim);
+        ui.visuals_mut().widgets.inactive.bg_fill = theme.panel_hi;
+        let slider = egui::Slider::new(&mut settings.reverb, 0.0..=1.0)
+            .text("Reverb")
+            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+        if ui.add(slider).changed() {
+            changed = true;
+        }
+    });
 
     if preset_from_sliders && !on {
         settings.eq_enabled = true;

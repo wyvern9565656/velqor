@@ -19,6 +19,8 @@ temáticos, todos com `use super::*;`.
 | `home` · `search_page` · `browse` · `table` | páginas: início, resultados da busca, artista/álbum/playlist, tabela de faixas |
 | `dock` · `transport` | fila/letras e barra de reprodução |
 | `connect` | tela de conexão com o YouTube Music |
+| `lifecycle` | abrir/fechar a janela, bandeja e carregamento em segundo plano |
+| `personalize` | aba Personalizar dos ajustes |
 | `settings_window` · `appearance` | janela de ajustes e a aba Aparência |
 | `immersive` · `mpris_impl` · `wallpaper` · `widgets` · `helpers` · `types` · `settings` | já eram módulos próprios |
 

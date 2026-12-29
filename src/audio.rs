@@ -1,4 +1,4 @@
-use crate::dsp::{EqParams, EqSource, ReverbParams, ReverbSource};
+use crate::dsp::{EqParams, EqSource};
 use rodio::source::SeekError;
 use rodio::{OutputStream, Sink, Source};
 use rustfft::num_complex::Complex;
@@ -18,6 +18,9 @@ const WAVE_WINDOW: usize = 1536;
 struct Analyzer {
     samples: VecDeque<f32>,
     rate: u32,
+    /// Posição na música (s), contada no que sai do decodificador. O relógio do
+    /// sink mede tempo real, que não bate com a faixa quando a velocidade muda.
+    position: f64,
 }
 
 impl Analyzer {
@@ -25,11 +28,13 @@ impl Analyzer {
         Self {
             samples: VecDeque::with_capacity(ANALYZER_CAPACITY),
             rate: 0,
+            position: 0.0,
         }
     }
 
     fn clear(&mut self) {
         self.samples.clear();
+        self.position = 0.0;
     }
 
     fn push(&mut self, sample: f32, rate: u32) {
@@ -40,6 +45,7 @@ impl Analyzer {
             self.samples.pop_front();
         }
         self.samples.push_back(sample.clamp(-1.0, 1.0));
+        self.position += 1.0 / rate.max(1) as f64;
     }
 
     fn snapshot(&self, count: usize) -> (Vec<f32>, u32) {
@@ -119,7 +125,11 @@ where
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        self.inner.try_seek(pos)
+        self.inner.try_seek(pos)?;
+        if let Ok(mut analyzer) = self.analyzer.lock() {
+            analyzer.position = pos.as_secs_f64();
+        }
+        Ok(())
     }
 }
 
@@ -247,10 +257,9 @@ pub struct AudioPlayer {
     streaming: bool,
     stream_final: Option<PathBuf>,
     eq: Arc<Mutex<EqParams>>,
-    /// Parâmetros de reverb (reverb / slowed + reverb).
-    reverb: Arc<Mutex<ReverbParams>>,
     /// Há uma faixa carregada no sink (falso logo após `unload`).
     loaded: bool,
+    speed: std::cell::Cell<f32>,
     /// Duração informada pelo decoder da faixa carregada, quando ele sabe.
     decoded_duration: Option<f64>,
 }
@@ -268,8 +277,8 @@ impl AudioPlayer {
             streaming: false,
             stream_final: None,
             eq: Arc::new(Mutex::new(EqParams::new())),
-            reverb: Arc::new(Mutex::new(ReverbParams::default())),
             loaded: false,
+            speed: std::cell::Cell::new(1.0),
             decoded_duration: None,
         })
     }
@@ -284,6 +293,7 @@ impl AudioPlayer {
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
             sink.pause();
+            sink.set_speed(self.speed.get());
             self.sink = sink;
         }
         if let Ok(mut analyzer) = self.analyzer.lock() {
@@ -305,6 +315,7 @@ impl AudioPlayer {
         self.decoded_duration = None;
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
+            sink.set_speed(self.speed.get());
             self.sink = sink;
         } else {
             return false;
@@ -325,7 +336,6 @@ impl AudioPlayer {
             .filter(|d| *d > 1.0);
         let source = source.convert_samples::<f32>();
         let source = EqSource::new(source, Arc::clone(&self.eq));
-        let source = self.with_reverb(source);
         self.sink
             .append(TapSource::new(source, Arc::clone(&self.analyzer)));
         self.sink.pause();
@@ -342,6 +352,7 @@ impl AudioPlayer {
         self.decoded_duration = None;
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
+            sink.set_speed(self.speed.get());
             self.sink = sink;
         } else {
             return false;
@@ -365,7 +376,6 @@ impl AudioPlayer {
         };
         let source = source.convert_samples::<f32>();
         let source = EqSource::new(source, Arc::clone(&self.eq));
-        let source = self.with_reverb(source);
         self.sink
             .append(TapSource::new(source, Arc::clone(&self.analyzer)));
         self.sink.pause();
@@ -373,18 +383,6 @@ impl AudioPlayer {
         self.stream_final = Some(final_path.to_path_buf());
         self.loaded = true;
         true
-    }
-
-    /// Envolve a fonte com `ReverbSource` quando o efeito de reverb está ativo.
-    /// Usa `Box<dyn Source + Send>` porque o tipo muda com ou sem reverb.
-    fn with_reverb<S: Source<Item = f32> + Send + 'static>(&self, source: S) -> Box<dyn Source<Item = f32> + Send> {
-        let params: Box<dyn Source<Item = f32> + Send> = match self.reverb.lock() {
-            Ok(p) if p.enabled => {
-                Box::new(ReverbSource::new(source, Arc::clone(&self.reverb)))
-            }
-            _ => Box::new(source),
-        };
-        params
     }
 
     pub fn play(&self) {
@@ -396,7 +394,7 @@ impl AudioPlayer {
     }
 
     pub fn position(&self) -> f64 {
-        self.sink.get_pos().as_secs_f64()
+        self.analyzer.lock().map_or(0.0, |a| a.position)
     }
 
     /// `true` quando tudo que estava na fila do sink já tocou, ou seja, o
@@ -415,8 +413,9 @@ impl AudioPlayer {
         {
             return false;
         }
+        // O sink recebe o tempo em relógio real e multiplica pela velocidade.
         self.sink
-            .try_seek(Duration::from_secs_f64(secs.max(0.0)))
+            .try_seek(Duration::from_secs_f64(secs.max(0.0) / self.speed.get() as f64))
             .is_ok()
     }
 
@@ -425,28 +424,16 @@ impl AudioPlayer {
     }
 
     /// Atualiza o equalizador e a normalização em tempo real.
-    pub fn set_eq(&self, enabled: bool, gains: [f32; crate::dsp::BAND_COUNT], normalize: bool) {
+    /// Aplica equalizador, normalização e reverb dos ajustes.
+    pub fn set_eq(&self, s: &crate::model::AppSettings) {
         if let Ok(mut eq) = self.eq.lock() {
-            eq.set(enabled, gains, normalize);
+            eq.set(s.eq_enabled, s.eq_gains, s.normalize, s.reverb);
         }
     }
 
     pub fn set_speed(&self, v: f32) {
+        self.speed.set(v);
         self.sink.set_speed(v);
-    }
-
-    /// Atualiza os parâmetros de reverb em tempo real.
-    pub fn set_reverb(&self, enabled: bool, room_size: f32, damp: f32, mix: f32, wet_level: f32) {
-        if let Ok(mut r) = self.reverb.lock() {
-            *r = ReverbParams {
-                enabled,
-                room_size,
-                damp,
-                mix,
-                wet_level,
-                version: r.version.wrapping_add(1),
-            };
-        }
     }
 
     /// Real FFT spectrum, log-spaced from 45 Hz to 16 kHz.
@@ -515,6 +502,17 @@ mod tests {
         assert!(vazio.iter().zip(&cheio).all(|(a, b)| a <= b));
         let soma = |bars: &[f32]| bars.iter().sum::<f32>();
         assert!(soma(&vazio) < soma(&cheio));
+    }
+
+    #[test]
+    fn posicao_acompanha_a_musica_e_o_seek() {
+        let analyzer = Arc::new(Mutex::new(Analyzer::new()));
+        let source = rodio::buffer::SamplesBuffer::new(2, 1000, vec![0.0f32; 4000]);
+        let mut tap = TapSource::new(source, Arc::clone(&analyzer));
+        for _ in 0..1000 {
+            tap.next();
+        }
+        assert!((analyzer.lock().unwrap().position - 0.5).abs() < 1e-6);
     }
 
     #[test]
