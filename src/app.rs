@@ -553,31 +553,27 @@ impl eframe::App for VelqorApp {
             self.paint_splash(p, screen, &theme, a);
             return;
         }
-        // Quando os ajustes estão abertos, usa os valores do rascunho (draft)
-        // para refletir as mudanças em tempo real sem precisar salvar.
-        let effective_display_mode = if self.settings_open {
+        // Valores efetivos: quando os ajustes estão abertos, lê do rascunho
+        // (draft) para refletir mudanças em tempo real. Fora dos ajustes, lê
+        // dos settings salvos.
+        let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
+        let glass_on = if self.settings_open { self.draft.glass } else { self.settings.glass };
+        let display_mode = if self.settings_open {
             self.draft.display_mode
         } else {
             self.settings.display_mode
         };
-        let effective_glass = if self.settings_open {
-            self.draft.glass
-        } else {
-            self.settings.glass
-        };
-        let effective_glass_color = if self.settings_open {
+        let glass_color = if self.settings_open {
             self.draft.glass_color
         } else {
             self.settings.glass_color
         };
-        let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
-        let glass_on = effective_glass;
         let use_glass_color = matches!(
-            effective_display_mode,
+            display_mode,
             DisplayMode::Glass | DisplayMode::Translucent
         );
         let glass_tint = if use_glass_color {
-            ui::rgb(effective_glass_color)
+            ui::rgb(glass_color)
         } else {
             theme.bg
         };
@@ -598,8 +594,7 @@ impl eframe::App for VelqorApp {
             p.image(texture.id(), screen, uv, Color32::WHITE);
         }
         // Fundo: sempre usa a cor de fundo definida pelo usuário.
-        // O vidro não muda a cor do fundo — isso fica nas Scrims abaixo.
-        let bg_alpha = match self.settings.display_mode {
+        let bg_alpha = match display_mode {
             DisplayMode::Glass => {
                 if self.wallpaper.is_some() {
                     if glass_on { (150.0 + glass_strength * 55.0) as u8 } else { 188 }
@@ -621,9 +616,9 @@ impl eframe::App for VelqorApp {
             380.0,
             alpha(theme.accent, 7),
         );
-        // Scrims de vidro: usam a cor do vidro selecionada (não a de fundo).
-        // Isso faz o vidro mudar de cor quando você troca a "Cor do vidro".
-        if glass_on && matches!(self.settings.display_mode, DisplayMode::Glass | DisplayMode::Translucent) {
+        // Scrims de vidro: só quando o vidro está ligado e o modo usa vidro.
+        // Usam a cor do vidro selecionada (não a de fundo).
+        if glass_on && use_glass_color {
             let bands = 10;
             for i in 0..bands {
                 let t = i as f32 / bands as f32;
@@ -716,7 +711,10 @@ impl eframe::App for VelqorApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         let c = ui::rgb(self.settings.background);
         let [r, g, b, _] = c.to_normalized_gamma_f32();
-        if self.settings.glass {
+        // Respeita o estado efetivo do vidro (draft quando em ajustes, settings
+        // quando não), para não deixar a tela transparente em modo Sólido.
+        let glass_on = if self.settings_open { self.draft.glass } else { self.settings.glass };
+        if glass_on {
             [r, g, b, 0.0]
         } else {
             [r, g, b, 1.0]
