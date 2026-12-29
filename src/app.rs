@@ -580,33 +580,32 @@ impl eframe::App for VelqorApp {
             };
             p.image(texture.id(), screen, uv, Color32::WHITE);
         }
-        // Cor de fundo conforme o modo de exibição. Nos modos vidro/translúcido
-        // usa a cor do vidro selecionada pelo usuário (não fica só preto).
-        let (bg_color, bg_alpha) = match self.settings.display_mode {
+        // Fundo: sempre usa a cor de fundo definida pelo usuário.
+        // O vidro não muda a cor do fundo — isso fica nas Scrims abaixo.
+        let bg_alpha = match self.settings.display_mode {
             DisplayMode::Glass => {
-                let a = if self.wallpaper.is_some() {
+                if self.wallpaper.is_some() {
                     if glass_on { (150.0 + glass_strength * 55.0) as u8 } else { 188 }
                 } else if glass_on {
                     (glass_strength * 130.0) as u8
                 } else {
                     255
-                };
-                (if glass_on { glass_tint } else { theme.bg }, a)
+                }
             }
-            DisplayMode::Solid => (theme.bg, 255),
+            DisplayMode::Solid => 255,
             DisplayMode::Translucent => {
-                let a = if self.wallpaper.is_some() { 170 } else { (glass_strength * 110.0 + 90.0) as u8 };
-                (if glass_on { glass_tint } else { theme.bg }, a)
+                if self.wallpaper.is_some() { 170 } else { (glass_strength * 110.0 + 90.0) as u8 }
             }
-            DisplayMode::Dark => (Color32::from_rgb(6, 6, 10), 255),
+            DisplayMode::Dark => 255,
         };
-        p.rect_filled(screen, CornerRadius::same(0), alpha(bg_color, bg_alpha));
+        p.rect_filled(screen, CornerRadius::same(0), alpha(theme.bg, bg_alpha));
         p.circle_filled(
             Pos2::new(screen.right() - 100.0, screen.top()),
             380.0,
             alpha(theme.accent, 7),
         );
-        // Scrims de vidro só nos modos que usam vidro.
+        // Scrims de vidro: usam a cor do vidro selecionada (não a de fundo).
+        // Isso faz o vidro mudar de cor quando você troca a "Cor do vidro".
         if glass_on && matches!(self.settings.display_mode, DisplayMode::Glass | DisplayMode::Translucent) {
             let bands = 10;
             for i in 0..bands {
