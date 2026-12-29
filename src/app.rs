@@ -564,22 +564,6 @@ impl eframe::App for VelqorApp {
         } else {
             theme.bg
         };
-        // Quando o vidro está ativo com cor personalizada, cria um tema onde
-        // painéis, cards e bordas usam a cor do vidro como base (não fica só
-        // o fundo colorido enquanto o resto continua preto).
-        let glass_theme = if glass_on && use_glass_color {
-            Theme::new(self.settings.glass_color, self.settings.glass_color)
-        } else {
-            theme.clone()
-        };
-        let render_theme: &Theme = if glass_on && use_glass_color {
-            &glass_theme
-        } else {
-            &theme
-        };
-        // Sombreia `theme` para que todo o restante da UI (painéis, cards,
-        // bordas) use o tema de vidro quando ele está ativo com cor própria.
-        let theme = *render_theme;
         if let Some(wallpaper) = &self.wallpaper {
             let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
             let (index, _) = wallpaper.frame_at(elapsed);
