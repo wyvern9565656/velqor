@@ -491,6 +491,25 @@ impl VelqorApp {
     fn theme(&self) -> Theme {
         Theme::new(self.settings.accent, self.settings.background)
     }
+
+    /// Vidro ativo: só quando o toggle está ligado E o modo de exibição é
+    /// Vidro ou Translúcido. No modo Sólido/Escuro não há vidro nos painéis.
+    fn glass_active(&self) -> bool {
+        let glass_on = if self.settings_open {
+            self.draft.glass
+        } else {
+            self.settings.glass
+        };
+        let display_mode = if self.settings_open {
+            self.draft.display_mode
+        } else {
+            self.settings.display_mode
+        };
+        glass_on && matches!(
+            display_mode,
+            DisplayMode::Glass | DisplayMode::Translucent
+        )
+    }
 }
 
 fn id_for_offset(settings: &AppSettings, id: Option<&str>) -> f64 {
@@ -557,22 +576,13 @@ impl eframe::App for VelqorApp {
         // (draft) para refletir mudanças em tempo real. Fora dos ajustes, lê
         // dos settings salvos.
         let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
-        let glass_on = if self.settings_open { self.draft.glass } else { self.settings.glass };
-        let display_mode = if self.settings_open {
-            self.draft.display_mode
-        } else {
-            self.settings.display_mode
-        };
+        let glass_on = self.glass_active();
         let glass_color = if self.settings_open {
             self.draft.glass_color
         } else {
             self.settings.glass_color
         };
-        let use_glass_color = matches!(
-            display_mode,
-            DisplayMode::Glass | DisplayMode::Translucent
-        );
-        let glass_tint = if use_glass_color {
+        let glass_tint = if glass_on {
             ui::rgb(glass_color)
         } else {
             theme.bg
@@ -594,7 +604,8 @@ impl eframe::App for VelqorApp {
             p.image(texture.id(), screen, uv, Color32::WHITE);
         }
         // Fundo: sempre usa a cor de fundo definida pelo usuário.
-        let bg_alpha = match display_mode {
+        // Em modo Sólido/Escuro o fundo fica opaco (alpha 255).
+        let bg_alpha = match self.settings.display_mode {
             DisplayMode::Glass => {
                 if self.wallpaper.is_some() {
                     if glass_on { (150.0 + glass_strength * 55.0) as u8 } else { 188 }
@@ -616,9 +627,9 @@ impl eframe::App for VelqorApp {
             380.0,
             alpha(theme.accent, 7),
         );
-        // Scrims de vidro: só quando o vidro está ligado e o modo usa vidro.
-        // Usam a cor do vidro selecionada (não a de fundo).
-        if glass_on && use_glass_color {
+        // Scrims de vidro: só quando o vidro está ativo (toggle ligado + modo
+        // Vidro ou Translúcido). Usam a cor do vidro selecionada.
+        if glass_on {
             let bands = 10;
             for i in 0..bands {
                 let t = i as f32 / bands as f32;
@@ -713,8 +724,7 @@ impl eframe::App for VelqorApp {
         let [r, g, b, _] = c.to_normalized_gamma_f32();
         // Respeita o estado efetivo do vidro (draft quando em ajustes, settings
         // quando não), para não deixar a tela transparente em modo Sólido.
-        let glass_on = if self.settings_open { self.draft.glass } else { self.settings.glass };
-        if glass_on {
+        if self.glass_active() {
             [r, g, b, 0.0]
         } else {
             [r, g, b, 1.0]

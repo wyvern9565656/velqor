@@ -114,7 +114,7 @@ impl VelqorApp {
     pub(super) fn paint_shell(&self, p: &egui::Painter, rect: Rect, radius: CornerRadius, theme: &Theme) {
         let shell = self.shell;
         let r = radius.nw.max(radius.ne).max(radius.sw).max(radius.se);
-        let (stroke_alpha, highlight) = if self.settings.glass {
+        let (stroke_alpha, highlight) = if self.glass_active() {
             let k = self.settings.glass_opacity.clamp(0.0, 1.0);
             p.rect_filled(rect, radius, alpha(theme.bg, (140.0 + k * 100.0) as u8));
             ui::gradient_round(
