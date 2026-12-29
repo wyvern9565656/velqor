@@ -587,27 +587,6 @@ impl eframe::App for VelqorApp {
             380.0,
             alpha(theme.accent, 7),
         );
-        if look.glass {
-            // Soft scrims keep text readable without blurring the wallpaper.
-            let bands = 10;
-            for i in 0..bands {
-                let t = i as f32 / bands as f32;
-                let band = Rect::from_min_max(
-                    Pos2::new(screen.left(), screen.top() + t * 66.0),
-                    Pos2::new(screen.right(), screen.top() + (i + 1) as f32 * 6.6 + 1.0),
-                );
-                let a = (45.0 * (1.0 - t) * glass_strength) as u8;
-                p.rect_filled(band, crate::ui::cr(0), alpha(theme.bg, a));
-            }
-            p.rect_filled(
-                Rect::from_min_max(
-                    Pos2::new(screen.left(), screen.bottom() - 30.0),
-                    screen.right_bottom(),
-                ),
-                crate::ui::cr(0),
-                alpha(theme.bg, (90.0 * glass_strength) as u8),
-            );
-        }
 
         self.draw_header(ui, screen, &theme);
 
