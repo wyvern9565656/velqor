@@ -553,14 +553,31 @@ impl eframe::App for VelqorApp {
             self.paint_splash(p, screen, &theme, a);
             return;
         }
+        // Quando os ajustes estão abertos, usa os valores do rascunho (draft)
+        // para refletir as mudanças em tempo real sem precisar salvar.
+        let effective_display_mode = if self.settings_open {
+            self.draft.display_mode
+        } else {
+            self.settings.display_mode
+        };
+        let effective_glass = if self.settings_open {
+            self.draft.glass
+        } else {
+            self.settings.glass
+        };
+        let effective_glass_color = if self.settings_open {
+            self.draft.glass_color
+        } else {
+            self.settings.glass_color
+        };
         let glass_strength = self.settings.glass_opacity.clamp(0.0, 1.0);
-        let glass_on = self.settings.glass;
+        let glass_on = effective_glass;
         let use_glass_color = matches!(
-            self.settings.display_mode,
+            effective_display_mode,
             DisplayMode::Glass | DisplayMode::Translucent
         );
         let glass_tint = if use_glass_color {
-            ui::rgb(self.settings.glass_color)
+            ui::rgb(effective_glass_color)
         } else {
             theme.bg
         };
