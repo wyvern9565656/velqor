@@ -447,17 +447,27 @@ impl VelqorApp {
     /// YouTube a duração dos metadados costuma ser maior que o áudio real: a
     /// posição para antes do fim e a faixa nunca avançaria. Por isso também
     /// olhamos se o sink do rodio esgotou (fim real do áudio).
+    ///
+    /// Quando a janela está oculta (outro workspace no Hyprland, minimizada,
+    /// coberta) a posição do rodio pode não avançar, então confiamos primeiro
+    /// no sink esgotado (fim real do áudio) e só depois na posição vs duração.
     pub(super) fn reached_end(&self) -> bool {
         if self.tracks.is_empty() {
             return false;
         }
+        // Sink do rodio esgotado = fim real do áudio, independente da posição.
+        // Isso funciona com a janela visível ou oculta.
+        if self.is_real()
+            && self.loaded_track.is_some()
+            && self.audio.as_ref().map(|a| a.finished()).unwrap_or(false)
+        {
+            return true;
+        }
+        // Fallback: posição chegou perto da duração metadata.
         if self.playback.position >= self.duration() - 0.04 {
             return true;
         }
-        self.is_real()
-            && self.loaded_track.is_some()
-            && self.playback.position > 0.5
-            && self.audio.as_ref().map(|a| a.finished()).unwrap_or(false)
+        false
     }
 
     pub(super) fn on_track_end(&mut self) {
