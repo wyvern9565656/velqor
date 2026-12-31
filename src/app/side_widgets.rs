@@ -79,11 +79,10 @@ impl VelqorApp {
             y += h + gap;
             let p = ui.painter().clone().with_clip_rect(card);
             let fill = if glass_on {
-                let veil = match glass_color {
-                    Some(c) => mix(theme.bg, c, 0.45),
-                    None => mix(theme.bg, self.shell.tint, 0.22),
-                };
-                alpha(veil, (45.0 + glass_strength * 175.0) as u8)
+                match glass_color {
+                    Some(c) => alpha(c, 230),
+                    None => alpha(theme.accent, 230),
+                }
             } else {
                 alpha(mix(theme.panel, self.shell.tint, 0.22), 190)
             };
