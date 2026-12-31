@@ -91,6 +91,13 @@ impl VelqorApp {
             (total, fade >= 1.0, alpha)
         };
         if fade_done {
+            // Libera a textura do splash da GPU; não precisa mais dela.
+            if let Some(splash) = &self.splash {
+                if let Some(tex) = &splash.texture {
+                    let mgr = ctx.tex_manager();
+                    (*mgr).write().free(tex.id());
+                }
+            }
             self.splash = None;
             crate::trim_memory();
             crate::log_info!("splash concluída; RSS {:.0} MB", crate::rss_mb());
