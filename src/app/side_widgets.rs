@@ -80,8 +80,8 @@ impl VelqorApp {
             let p = ui.painter().clone().with_clip_rect(card);
             let fill = if glass_on {
                 match glass_color {
-                    Some(c) => alpha(c, 230),
-                    None => alpha(theme.accent, 230),
+                    Some(c) => c,
+                    None => theme.accent,
                 }
             } else {
                 alpha(mix(theme.panel, self.shell.tint, 0.22), 190)

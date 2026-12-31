@@ -156,17 +156,17 @@ impl VelqorApp {
         let r = radius.nw.max(radius.ne).max(radius.sw).max(radius.se);
         let mut edge = shell.tint;
         let (stroke_alpha, highlight) = if self.look().glass {
-            // A opacidade controla o véu de verdade, e a cor escolhida tinge o
-            // vidro (antes o véu escuro era quase opaco e tudo ficava preto).
+            // A cor do vidro é aplicada pura, sem misturar com o fundo, para não
+            // ficar escurecida ou lamacenta.
             let k = self.look().glass_opacity.clamp(0.0, 1.0);
             let chosen = self.look().glass_color.map(ui::rgb);
             let tint = chosen.unwrap_or(shell.tint);
             edge = tint;
-            let veil = match chosen {
-                Some(c) => mix(theme.bg, c, 0.45),
-                None => mix(theme.bg, shell.tint, 0.22),
+            let fill = match chosen {
+                Some(c) => c,
+                None => theme.accent,
             };
-            p.rect_filled(rect, radius, alpha(veil, (45.0 + k * 175.0) as u8));
+            p.rect_filled(rect, radius, alpha(fill, (45.0 + k * 175.0) as u8));
             ui::gradient_round(
                 p,
                 rect,
