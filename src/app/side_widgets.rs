@@ -7,7 +7,7 @@ use crate::model::{ClockStyle, ImageFrame, SideWidget, WidgetKind};
 use egui::epaint::{Mesh, TextShape, Vertex};
 use std::f32::consts::{PI, TAU};
 
-const MAX_WIDGETS: usize = 3;
+const MAX_WIDGETS: usize = 4;
 /// Limites menores que os do papel de parede: o widget é pequeno.
 const IMAGE_MAX_DIM: u32 = 480;
 const GIF_BUDGET: usize = 48 * 1024 * 1024;
@@ -69,29 +69,29 @@ impl VelqorApp {
         }
 
         let mut y = top - 6.0;
-        let look = self.look();
-        let glass_on = look.glass;
-        let glass_strength = look.glass_opacity.clamp(0.0, 1.0);
-        let glass_color = look.glass_color.map(ui::rgb);
         for widget in widgets.iter().take(MAX_WIDGETS) {
             let h = free * weight(widget) / total;
             let card = Rect::from_min_size(Pos2::new(left - 10.0, y), Vec2::new(width, h));
             y += h + gap;
             let p = ui.painter().clone().with_clip_rect(card);
-            let fill = if glass_on {
-                match glass_color {
-                    Some(c) => c,
-                    None => theme.accent,
-                }
-            } else {
-                alpha(mix(theme.panel, self.shell.tint, 0.22), 190)
-            };
-            p.rect_filled(card, crate::ui::cr(14), fill);
+            // Sem fundo próprio: o cartão de conteúdo atrás já é o painel de
+            // vidro, e outra camada por cima deixaria o widget mais claro.
+            p.rect_stroke(
+                card,
+                crate::ui::cr(14),
+                Stroke::new(1.0, theme.border_soft),
+                egui::StrokeKind::Inside,
+            );
             let inner = card.shrink(10.0);
             match widget.kind {
                 WidgetKind::Clock => draw_clock(ui.ctx(), &p, inner, widget.clock, theme),
                 WidgetKind::Image => self.draw_image_widget(ui, &p, inner, widget, theme),
                 WidgetKind::Disc => self.draw_disc_widget(ui.ctx(), &p, inner, widget, theme),
+                WidgetKind::Calendar => draw_calendar(&p, inner, theme),
+                WidgetKind::Note => draw_note(&p, card, &widget.caption, widget.note_color, theme),
+                WidgetKind::Waves => {
+                    draw_waves(ui.ctx(), &p, inner, self.playback.playing, theme)
+                }
             }
         }
     }
@@ -177,13 +177,24 @@ impl VelqorApp {
                 }
             }
             ImageFrame::Heart => {
-                // As metades se juntam tocando e se afastam na pausa.
-                let joined = ui.ctx().animate_bool_with_time(
-                    egui::Id::unique("heart-locket"),
-                    self.playback.playing,
-                    0.7,
-                );
-                draw_locket(p, area, first, second, joined, theme);
+                // Fecha quando toca e abre na pausa; o clique troca na hora, até a
+                // música mudar entre tocando e pausada.
+                let playing = self.playback.playing;
+                let id = ui.scope_id().with(("locket", area.min.y as i32));
+                let chosen = ui
+                    .data(|d| d.get_temp::<(bool, bool)>(id))
+                    .filter(|(when, _)| *when == playing);
+                let mut is_open = chosen.map_or(!playing, |(_, open)| open);
+                if ui
+                    .interact(area, id, Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    is_open = !is_open;
+                    ui.data_mut(|d| d.insert_temp(id, (playing, is_open)));
+                }
+                let t = ui.ctx().animate_bool_with_time(id.with("anim"), is_open, 0.7);
+                draw_locket(p, area, first, second, t * t * (3.0 - 2.0 * t));
             }
         }
     }
@@ -210,36 +221,15 @@ impl VelqorApp {
         let radius = area.width().min(area.height()) * 0.5 - 2.0;
         let center = area.center();
         let angle = self.side.angle;
-        p.circle_filled(center, radius, Color32::from_rgb(18, 18, 20));
-        match image {
-            Some((id, aspect)) => {
-                let art = radius * 0.86;
-                let points: Vec<Pos2> = (0..=64)
-                    .map(|i| center + Vec2::angled(i as f32 / 64.0 * TAU) * art)
-                    .collect();
-                // O UV gira junto, então a imagem roda dentro do círculo.
-                let uv_of = move |pos: Pos2| {
-                    let d = rotate(pos, center, -angle) - center;
-                    Pos2::new(
-                        0.5 + d.x / (2.0 * art) * (1.0 / aspect).min(1.0),
-                        0.5 + d.y / (2.0 * art) * aspect.min(1.0),
-                    )
-                };
-                fan(p, id, center, &points, uv_of);
-            }
-            None => {
-                p.circle_filled(center, radius * 0.86, mix(theme.panel, theme.accent, 0.3));
-            }
-        }
-        for ring in [0.9, 0.95] {
-            p.circle_stroke(
-                center,
-                radius * ring,
-                Stroke::new(1.0, Color32::from_white_alpha(20)),
-            );
-        }
-        p.circle_filled(center, radius * 0.09, Color32::from_rgb(18, 18, 20));
-        p.circle_filled(center, radius * 0.035, theme.accent);
+        // O mesmo disco do modo letra.
+        super::immersive::draw_disc(
+            p,
+            center,
+            radius,
+            angle,
+            image,
+            mix(theme.panel_hi, theme.accent, 0.45),
+        );
         if self.playback.playing {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
@@ -250,77 +240,119 @@ impl VelqorApp {
         if !self.side.editor_open {
             return;
         }
+        let look = self.look();
+        let theme = &Theme::new(look.accent, look.background);
         let mut open = true;
         let mut list = self.settings.side_widgets.clone();
-        egui::Window::new(tr("Widgets"))
-            .open(&mut open)
-            .collapsible(false)
+        let frame = egui::Frame::new()
+            .fill(theme.panel)
+            .stroke(Stroke::new(1.0, theme.border))
+            .corner_radius(crate::ui::cr(14))
+            .inner_margin(18);
+        egui::Window::new("widgets-editor")
+            .title_bar(false)
             .resizable(false)
-            .default_width(320.0)
+            .frame(frame)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    if list.is_empty() {
-                        ui.label(tr("Sem widgets: a lista usa a largura toda."));
+                ui.set_width(420.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(tr("Widgets")).font(font(17.0, Weight::SemiBold)).color(theme.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(tr("Concluir")).clicked() {
+                            open = false;
+                        }
+                        ui.label(egui::RichText::new(format!("{}/{}", list.len(), MAX_WIDGETS)).color(theme.text_dim));
+                    });
+                });
+                // Galeria: um toque adiciona o widget.
+                let full = list.len() >= MAX_WIDGETS;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+                    for kind in KINDS {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(134.0, 74.0), Sense::click());
+                        let hot = resp.hovered() && !full;
+                        let p = ui.painter();
+                        p.rect(
+                            r,
+                            crate::ui::cr(10),
+                            if hot { theme.accent_soft } else { theme.panel_hi },
+                            Stroke::new(1.0, if hot { theme.accent } else { theme.border_soft }),
+                            egui::StrokeKind::Inside,
+                        );
+                        let art = Rect::from_center_size(r.center() - Vec2::new(0.0, 10.0), Vec2::new(36.0, 34.0));
+                        preview(p, art, kind, if full { theme.text_faint } else { theme.accent });
+                        text_center(p, Pos2::new(r.center().x, r.bottom() - 13.0), kind_name(kind), 10.5, Weight::Medium, if full { theme.text_faint } else { theme.text });
+                        if resp.clicked() && !full {
+                            list.push(SideWidget { kind, ..Default::default() });
+                        }
                     }
-                    let mut remove = None;
-                    let mut up = None;
+                });
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    if list.is_empty() {
+                        ui.label(egui::RichText::new(tr("Sem widgets: a lista usa a largura toda.")).color(theme.text_dim));
+                    }
+                    let (mut remove, mut swap) = (None, None);
+                    let len = list.len();
                     for (i, w) in list.iter_mut().enumerate() {
                         ui.push_id(i, |ui| {
-                            ui.group(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.selectable_value(&mut w.kind, WidgetKind::Clock, tr("Relógio"));
-                                    ui.selectable_value(&mut w.kind, WidgetKind::Image, tr("Imagem"));
-                                    ui.selectable_value(&mut w.kind, WidgetKind::Disc, tr("Disco"));
-                                });
-                                match w.kind {
-                                    WidgetKind::Clock => {
-                                        ui.horizontal(|ui| {
-                                            ui.selectable_value(&mut w.clock, ClockStyle::Digital, tr("Digital"));
-                                            ui.selectable_value(&mut w.clock, ClockStyle::Analog, tr("Ponteiros"));
+                            egui::Frame::new()
+                                .fill(theme.panel_hi)
+                                .corner_radius(crate::ui::cr(10))
+                                .inner_margin(12)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new(kind_name(w.kind)).font(font(12.0, Weight::SemiBold)).color(theme.text));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.button(tr("Remover")).clicked() {
+                                                remove = Some(i);
+                                            }
+                                            if i + 1 < len && ui.button(tr("Descer")).clicked() {
+                                                swap = Some(i);
+                                            }
+                                            if i > 0 && ui.button(tr("Subir")).clicked() {
+                                                swap = Some(i - 1);
+                                            }
                                         });
-                                    }
-                                    WidgetKind::Image => {
-                                        ui.horizontal(|ui| {
-                                            ui.selectable_value(&mut w.frame, ImageFrame::Plain, tr("Simples"));
-                                            ui.selectable_value(&mut w.frame, ImageFrame::Polaroid, "Polaroid");
-                                            ui.selectable_value(&mut w.frame, ImageFrame::Heart, tr("Medalhão"));
-                                        });
-                                        path_field(ui, &mut w.image, tr("Caminho da imagem ou GIF"));
-                                        if w.frame == ImageFrame::Heart {
-                                            path_field(ui, &mut w.image2, tr("Segunda imagem (opcional)"));
+                                    });
+                                    match w.kind {
+                                        WidgetKind::Clock => {
+                                            ui.horizontal(|ui| {
+                                                ui.selectable_value(&mut w.clock, ClockStyle::Digital, tr("Digital"));
+                                                ui.selectable_value(&mut w.clock, ClockStyle::Analog, tr("Ponteiros"));
+                                            });
                                         }
-                                        if w.frame == ImageFrame::Polaroid {
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut w.caption)
-                                                    .hint_text(tr("Legenda"))
-                                                    .char_limit(28),
-                                            );
+                                        WidgetKind::Image => {
+                                            ui.horizontal(|ui| {
+                                                ui.selectable_value(&mut w.frame, ImageFrame::Plain, tr("Simples"));
+                                                ui.selectable_value(&mut w.frame, ImageFrame::Polaroid, "Polaroid");
+                                                ui.selectable_value(&mut w.frame, ImageFrame::Heart, tr("Medalhão"));
+                                            });
+                                            path_field(ui, &mut w.image, tr("Caminho da imagem ou GIF"));
+                                            if w.frame == ImageFrame::Heart {
+                                                path_field(ui, &mut w.image2, tr("Segunda imagem (opcional)"));
+                                            }
+                                            if w.frame == ImageFrame::Polaroid {
+                                                ui.add(egui::TextEdit::singleline(&mut w.caption).hint_text(tr("Legenda")).char_limit(28));
+                                            }
                                         }
-                                    }
-                                    WidgetKind::Disc => {
-                                        path_field(ui, &mut w.image, tr("Vazio = capa da música atual"));
-                                    }
-                                }
-                                ui.horizontal(|ui| {
-                                    if i > 0 && ui.button(tr("Subir")).clicked() {
-                                        up = Some(i);
-                                    }
-                                    if ui.button(tr("Remover")).clicked() {
-                                        remove = Some(i);
+                                        WidgetKind::Disc => path_field(ui, &mut w.image, tr("Vazio = capa da música atual")),
+                                        WidgetKind::Note => {
+                                            ui.add(egui::TextEdit::multiline(&mut w.caption).hint_text(tr("Escreva seu recado")).char_limit(120).desired_rows(2));
+                                            note_colors(ui, &mut w.note_color);
+                                        }
+                                        WidgetKind::Calendar | WidgetKind::Waves => {}
                                     }
                                 });
-                            });
                         });
                     }
-                    if let Some(i) = up {
-                        list.swap(i, i - 1);
+                    if let Some(i) = swap {
+                        list.swap(i, i + 1);
                     }
                     if let Some(i) = remove {
                         list.remove(i);
-                    }
-                    if list.len() < MAX_WIDGETS && ui.button(tr("Adicionar widget")).clicked() {
-                        list.push(SideWidget::default());
                     }
                 });
             });
@@ -329,6 +361,179 @@ impl VelqorApp {
             self.settings.side_widgets = list;
             save_settings(&self.settings);
         }
+    }
+}
+
+const KINDS: [WidgetKind; 6] = [
+    WidgetKind::Clock,
+    WidgetKind::Image,
+    WidgetKind::Disc,
+    WidgetKind::Calendar,
+    WidgetKind::Note,
+    WidgetKind::Waves,
+];
+
+fn kind_name(kind: WidgetKind) -> &'static str {
+    match kind {
+        WidgetKind::Clock => tr("Relógio"),
+        WidgetKind::Image => tr("Imagem"),
+        WidgetKind::Disc => tr("Disco"),
+        WidgetKind::Calendar => tr("Calendário"),
+        WidgetKind::Note => tr("Recado"),
+        WidgetKind::Waves => tr("Ondas"),
+    }
+}
+
+/// Miniatura desenhada de cada widget na galeria.
+fn preview(p: &egui::Painter, r: Rect, kind: WidgetKind, color: Color32) {
+    let c = r.center();
+    let line = Stroke::new(1.8, color);
+    let seg = |a: (f32, f32), b: (f32, f32)| {
+        p.line_segment([c + Vec2::new(a.0, a.1), c + Vec2::new(b.0, b.1)], line);
+    };
+    let frame = |w: f32, h: f32| {
+        p.rect_stroke(Rect::from_center_size(c, Vec2::new(w, h)), crate::ui::cr(4), line, egui::StrokeKind::Inside);
+    };
+    match kind {
+        WidgetKind::Clock => {
+            p.circle_stroke(c, 15.0, line);
+            seg((0.0, 0.0), (0.0, -10.0));
+            seg((0.0, 0.0), (7.0, 3.0));
+        }
+        WidgetKind::Image => {
+            frame(34.0, 28.0);
+            seg((-14.0, 10.0), (-4.0, -1.0));
+            seg((-4.0, -1.0), (5.0, 9.0));
+            p.circle_filled(c + Vec2::new(8.0, -6.0), 3.0, color);
+        }
+        WidgetKind::Disc => {
+            p.circle_stroke(c, 15.0, line);
+            p.circle_stroke(c, 5.0, line);
+        }
+        WidgetKind::Calendar => {
+            frame(32.0, 30.0);
+            seg((-15.0, -6.0), (15.0, -6.0));
+            for x in [-8.0, 0.0, 8.0] {
+                for y in [1.0, 8.0] {
+                    p.circle_filled(c + Vec2::new(x, y), 1.8, color);
+                }
+            }
+        }
+        WidgetKind::Note => {
+            frame(28.0, 32.0);
+            for y in [-7.0, 0.0, 7.0] {
+                seg((-8.0, y), (8.0, y));
+            }
+        }
+        WidgetKind::Waves => {
+            for (i, h) in [8.0, 18.0, 28.0, 14.0, 22.0].into_iter().enumerate() {
+                let x = (i as f32 - 2.0) * 7.0;
+                seg((x, -h * 0.5), (x, h * 0.5));
+            }
+        }
+    }
+}
+
+fn draw_calendar(p: &egui::Painter, area: Rect, theme: &Theme) {
+    let tm = local_time();
+    let year = tm.tm_year + 1900;
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match tm.tm_mon {
+        1 => 28 + leap as i32,
+        3 | 5 | 8 | 10 => 30,
+        _ => 31,
+    };
+    let first = (tm.tm_wday - (tm.tm_mday - 1)).rem_euclid(7);
+    let rows = (first + days + 6) / 7;
+    let cell = Vec2::new(area.width() / 7.0, area.height() / (rows as f32 + 1.0));
+    let size = (cell.y * 0.7).clamp(6.0, 11.0);
+    let at = |col: i32, row: i32| {
+        area.min + Vec2::new((col as f32 + 0.5) * cell.x, (row as f32 + 0.5) * cell.y)
+    };
+    for (col, d) in ["D", "S", "T", "Q", "Q", "S", "S"].into_iter().enumerate() {
+        text_center(p, at(col as i32, 0), d, size, Weight::SemiBold, theme.text_faint);
+    }
+    for day in 1..=days {
+        let slot = first + day - 1;
+        let pos = at(slot % 7, slot / 7 + 1);
+        let today = day == tm.tm_mday;
+        if today {
+            p.circle_filled(pos, cell.x.min(cell.y) * 0.5, theme.accent);
+        }
+        text_center(p, pos, day.to_string(), size, Weight::Medium, if today { theme.on_accent } else { theme.text });
+    }
+}
+
+fn draw_note(p: &egui::Painter, card: Rect, note: &str, fill: Option<[u8; 3]>, theme: &Theme) {
+    // Com fundo colorido, o texto vira escuro ou claro conforme a luminosidade.
+    let ink = fill.map(|c| {
+        p.rect_filled(card, crate::ui::cr(14), ui::rgb(c));
+        let luma = 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32;
+        if luma > 140.0 { Color32::from_rgb(24, 24, 28) } else { Color32::WHITE }
+    });
+    let (value, color) = if note.trim().is_empty() {
+        (tr("Escreva seu recado"), ink.unwrap_or(theme.text_faint))
+    } else {
+        (note, ink.unwrap_or(theme.text))
+    };
+    let area = card.shrink(10.0);
+    let galley = p.layout(value.to_owned(), font(13.0, Weight::Medium), color, area.width());
+    let pos = area.center() - galley.size() * 0.5;
+    p.with_clip_rect(area).galley(pos, galley, color);
+}
+
+/// Fundo do recado: nenhum, cores prontas ou qualquer outra pelo seletor.
+fn note_colors(ui: &mut Ui, value: &mut Option<[u8; 3]>) {
+    const PRESETS: [[u8; 3]; 6] = [
+        [250, 220, 120],
+        [245, 160, 185],
+        [150, 215, 170],
+        [140, 195, 245],
+        [190, 170, 245],
+        [60, 64, 84],
+    ];
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("Cor de fundo"));
+        if ui.selectable_label(value.is_none(), tr("Padrão")).clicked() {
+            *value = None;
+        }
+        for color in PRESETS {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+            ui.painter().circle_filled(rect.center(), 9.0, ui::rgb(color));
+            if *value == Some(color) {
+                ui.painter().circle_stroke(rect.center(), 11.0, Stroke::new(1.5, Color32::WHITE));
+            }
+            if resp.clicked() {
+                *value = Some(color);
+            }
+        }
+        let mut picked = value.unwrap_or([128, 128, 128]);
+        if ui.color_edit_button_srgb(&mut picked).changed() {
+            *value = Some(picked);
+        }
+    });
+}
+
+/// Barras decorativas: mexem enquanto toca e ficam baixas na pausa.
+fn draw_waves(ctx: &egui::Context, p: &egui::Painter, area: Rect, playing: bool, theme: &Theme) {
+    let time = ctx.input(|i| i.time) as f32;
+    let step = area.width() / 18.0;
+    for i in 0..18 {
+        let n = i as f32;
+        let level = if playing {
+            0.2 + 0.75 * ((time * 3.1 + n * 0.7).sin() * (time * 1.7 + n * 0.31).cos()).abs()
+        } else {
+            0.06
+        };
+        let x = area.left() + (n + 0.5) * step;
+        let h = area.height() * level * 0.5;
+        p.line_segment(
+            [Pos2::new(x, area.center().y - h), Pos2::new(x, area.center().y + h)],
+            Stroke::new(step * 0.55, theme.accent),
+        );
+    }
+    if playing {
+        ctx.request_repaint_after(Duration::from_millis(33));
     }
 }
 
@@ -355,24 +560,6 @@ fn path_field(ui: &mut Ui, value: &mut Option<PathBuf>, hint: &str) {
 
 fn rotate(point: Pos2, center: Pos2, angle: f32) -> Pos2 {
     center + egui::emath::Rot2::from_angle(angle) * (point - center)
-}
-
-/// Leque de triângulos a partir de `center`, texturizado.
-fn fan(
-    p: &egui::Painter,
-    texture: egui::TextureId,
-    center: Pos2,
-    points: &[Pos2],
-    uv: impl Fn(Pos2) -> Pos2,
-) {
-    let mut mesh = Mesh::with_texture(texture);
-    for &pos in std::iter::once(&center).chain(points) {
-        mesh.vertices.push(Vertex { pos, uv: uv(pos), color: Color32::WHITE });
-    }
-    for i in 1..points.len() as u32 {
-        mesh.add_triangle(0, i, i + 1);
-    }
-    p.add(mesh);
 }
 
 /// UV que preenche `target` com a imagem sem distorcer (corta as sobras).
@@ -413,62 +600,246 @@ fn solid_quad(p: &egui::Painter, rect: Rect, pivot: Pos2, angle: f32, color: Col
     p.add(egui::Shape::convex_polygon(points.to_vec(), color, Stroke::NONE));
 }
 
-/// Medalhão de coração. Com uma imagem, ela é dividida no meio; com duas, cada
-/// metade mostra a sua.
+/// Ponto do contorno do coração (`i` de 0 a 1 dá a volta inteira), em unidades
+/// locais: x de -16 a 16, y de -12 (topo) a 17 (ponta).
+fn heart_point(i: f32) -> Vec2 {
+    let t = i * TAU;
+    Vec2::new(
+        // Um pouco de `sin` puro deixa o coração mais gordinho e a ponta macia.
+        16.0 * (0.84 * t.sin().powi(3) + 0.16 * t.sin()),
+        -(13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos()),
+    )
+}
+
+const HEART_STEPS: usize = 96;
+
+/// Contorno do coração reduzido por `size`, já levado para a tela por `place`.
+fn heart_line(size: f32, place: &impl Fn(Vec2) -> Pos2) -> Vec<Pos2> {
+    (0..HEART_STEPS)
+        .map(|i| place(heart_point(i as f32 / HEART_STEPS as f32) * size))
+        .collect()
+}
+
+/// Traça segmento por segmento: as emendas do egui criam farpas na ponta e no
+/// vinco do coração.
+fn stroke_path(p: &egui::Painter, points: &[Pos2], closed: bool, stroke: Stroke) {
+    for pair in points.windows(2) {
+        p.line_segment([pair[0], pair[1]], stroke);
+    }
+    if let (true, Some(&a), Some(&b)) = (closed, points.last(), points.first()) {
+        p.line_segment([a, b], stroke);
+    }
+}
+
+/// Preenche o coração em anéis concêntricos; `paint` dá a UV e a cor de cada
+/// ponto local, o que permite o degradê do metal.
+fn heart_fill(
+    p: &egui::Painter,
+    texture: egui::TextureId,
+    size: f32,
+    place: &impl Fn(Vec2) -> Pos2,
+    paint: impl Fn(Vec2) -> (Pos2, Color32),
+) {
+    const RINGS: usize = 8;
+    let mut mesh = Mesh::with_texture(texture);
+    for ring in 0..=RINGS {
+        let k = ring as f32 / RINGS as f32 * size;
+        for i in 0..HEART_STEPS {
+            let local = heart_point(i as f32 / HEART_STEPS as f32) * k;
+            let (uv, color) = paint(local);
+            mesh.vertices.push(Vertex { pos: place(local), uv, color });
+        }
+    }
+    let n = HEART_STEPS as u32;
+    for ring in 0..RINGS as u32 {
+        for i in 0..n {
+            let (a, b) = (ring * n + i, ring * n + (i + 1) % n);
+            mesh.add_triangle(a, a + n, b + n);
+            mesh.add_triangle(a, b + n, b);
+        }
+    }
+    p.add(mesh);
+}
+
+const GOLD_LIGHT: Color32 = Color32::from_rgb(255, 232, 178);
+const GOLD: Color32 = Color32::from_rgb(214, 170, 100);
+const GOLD_DARK: Color32 = Color32::from_rgb(130, 92, 46);
+
+/// Ouro polido e abaulado: luz vinda de cima à esquerda, bordas mais escuras.
+fn gold_at(local: Vec2) -> Color32 {
+    let slope = ((local.x + local.y + 6.0) / 36.0 + 0.5).clamp(0.0, 1.0);
+    let base = mix(mix(GOLD_LIGHT, GOLD, 0.35), mix(GOLD, GOLD_DARK, 0.45), slope);
+    let edge = (local.length() / 17.0).clamp(0.0, 1.0).powi(3);
+    let spot = (-(local - Vec2::new(-7.0, -5.0)).length_sq() / 22.0).exp();
+    mix(mix(base, GOLD_DARK, edge * 0.35), Color32::from_rgb(255, 252, 238), spot * 0.85)
+}
+
+/// Casca de ouro lisa, com aro.
+fn gold_shell(p: &egui::Painter, place: &impl Fn(Vec2) -> Pos2) {
+    heart_fill(p, egui::TextureId::default(), 1.0, place, |v| (egui::epaint::WHITE_UV, gold_at(v)));
+    stroke_path(p, &heart_line(1.0, place), true, Stroke::new(1.6, GOLD_DARK));
+}
+
+/// Gravação em relevo: um sulco escuro com o reflexo logo abaixo.
+fn engrave(p: &egui::Painter, points: Vec<Pos2>, closed: bool) {
+    let light: Vec<Pos2> = points.iter().map(|q| *q + Vec2::new(0.8, 0.9)).collect();
+    for (line, color) in [(light, alpha(GOLD_LIGHT, 190)), (points, alpha(GOLD_DARK, 220))] {
+        stroke_path(p, &line, closed, Stroke::new(1.1, color));
+    }
+}
+
+/// Frente do medalhão: filetes na borda e arabescos espelhados.
+fn front_details(p: &egui::Painter, place: &impl Fn(Vec2) -> Pos2) {
+    engrave(p, heart_line(0.84, place), true);
+    engrave(p, heart_line(0.76, place), true);
+    for side in [-1.0_f32, 1.0] {
+        // Caracol que sai do centro e se enrola em cada lado.
+        let curl: Vec<Pos2> = (0..=40)
+            .map(|i| {
+                let t = i as f32 / 40.0;
+                let a = 2.4 - t * 7.2;
+                let r = 4.4 * (1.0 - t * 0.78);
+                place(Vec2::new(side * (5.4 + a.cos() * r), -1.6 + a.sin() * r))
+            })
+            .collect();
+        engrave(p, curl, false);
+        // Duas folhinhas abaixo do arabesco.
+        for (from, to) in [(Vec2::new(1.2, 10.5), Vec2::new(6.2, 6.0)), (Vec2::new(0.8, 9.0), Vec2::new(2.4, 5.4))] {
+            let normal = (to - from).rot90() * 0.22;
+            let leaf: Vec<Pos2> = (0..24)
+                .map(|i| {
+                    let (t, turn) = if i < 12 { (i as f32 / 12.0, 1.0) } else { (2.0 - i as f32 / 12.0, -1.0) };
+                    let v = from + (to - from) * t + normal * (t * PI).sin() * turn;
+                    place(Vec2::new(side * v.x, v.y))
+                })
+                .collect();
+            engrave(p, leaf, true);
+        }
+    }
+    // Coraçãozinho central.
+    engrave(p, heart_line(0.16, &|v| place(v + Vec2::new(0.0, 2.0))), true);
+}
+
+/// Lado de dentro: a foto presa num aro. Sem foto, um coração gravado.
+/// `open` dá a posição do ponto com o medalhão todo aberto, para a foto não
+/// sair espelhada na tampa.
+fn inside(
+    p: &egui::Painter,
+    place: &impl Fn(Vec2) -> Pos2,
+    open: impl Fn(Vec2) -> Vec2,
+    image: Option<(egui::TextureId, f32)>,
+) {
+    gold_shell(p, place);
+    match image {
+        Some((id, aspect)) => {
+            let target = Rect::from_min_max(Pos2::new(-13.5, -10.0), Pos2::new(13.5, 14.0));
+            heart_fill(p, id, 0.83, place, |v| {
+                (cover_uv(open(v).to_pos2(), target, aspect), Color32::WHITE)
+            });
+        }
+        None => {
+            heart_fill(p, egui::TextureId::default(), 0.83, place, |v| {
+                (egui::epaint::WHITE_UV, mix(gold_at(-v), GOLD_DARK, 0.12))
+            });
+            engrave(p, heart_line(0.3, place), true);
+        }
+    }
+    stroke_path(p, &heart_line(0.83, place), true, Stroke::new(1.4, GOLD_DARK));
+    stroke_path(p, &heart_line(0.88, place), true, Stroke::new(1.0, alpha(GOLD_LIGHT, 220)));
+}
+
+/// Corrente: elos alternando de frente (ovais) e de perfil (traços).
+fn chain(p: &egui::Painter, from: Pos2, to: Pos2, sag: f32) {
+    let middle = from + (to - from) * 0.5 + Vec2::new(0.0, sag);
+    let at = |t: f32| {
+        let a = from.lerp(middle, t);
+        a.lerp(middle.lerp(to, t), t)
+    };
+    let links = (from.distance(to) / 4.6).round().max(1.0) as usize;
+    for i in 0..links {
+        let (a, b) = (at(i as f32 / links as f32), at((i + 1) as f32 / links as f32));
+        let (center, dir) = (a.lerp(b, 0.5), (b - a).normalized());
+        if i % 2 == 0 {
+            let normal = dir.rot90();
+            let oval: Vec<Pos2> = (0..12)
+                .map(|k| {
+                    let (s, c) = (k as f32 / 12.0 * TAU).sin_cos();
+                    center + dir * c * 3.4 + normal * s * 2.1
+                })
+                .collect();
+            p.add(egui::Shape::closed_line(oval, Stroke::new(1.2, GOLD)));
+        } else {
+            p.line_segment([center - dir * 3.2, center + dir * 3.2], Stroke::new(2.0, GOLD_LIGHT));
+        }
+    }
+}
+
+/// Medalhão de coração no colar. Fechado é um coração inteiro, com a frente
+/// trabalhada; ao abrir (`open` de 0 a 1) a tampa gira na dobradiça da lateral
+/// e mostra as fotos: a primeira no fundo, a segunda por dentro da tampa.
 fn draw_locket(
     p: &egui::Painter,
     area: Rect,
     first: (egui::TextureId, f32),
     second: Option<(egui::TextureId, f32)>,
-    joined: f32,
-    theme: &Theme,
+    open: f32,
 ) {
-    let gap = (1.0 - joined) * 14.0;
-    // A curva vai de x -16..16 e y -17..12.
-    let scale = ((area.width() - 20.0) / 32.0).min((area.height() - 14.0) / 29.0);
-    let center = Pos2::new(area.center().x, area.center().y - 2.0 * scale + 4.0);
-    let whole = Rect::from_min_max(
-        center + Vec2::new(-16.0, -12.0) * scale,
-        center + Vec2::new(16.0, 17.0) * scale,
+    // Aberto ocupa o dobro da largura, então a escala acompanha a abertura.
+    let room = area.height() - 34.0;
+    let closed_scale = ((area.width() - 36.0) / 32.0).min(room / 29.0);
+    let open_scale = ((area.width() - 6.0) / 64.0).min(room / 29.0);
+    let scale = egui::lerp(closed_scale..=open_scale, open);
+    let center = Pos2::new(
+        area.center().x + 16.0 * scale * open,
+        area.bottom() - 4.0 - 17.0 * scale - (room - 29.0 * scale).max(0.0) * 0.5,
     );
-    for (side, shift) in [(-1.0_f32, -gap * 0.5), (1.0, gap * 0.5)] {
-        let offset = Vec2::new(shift, 0.0);
-        let points: Vec<Pos2> = (0..=48)
-            .map(|i| {
-                let t = i as f32 / 48.0 * PI;
-                let x = 16.0 * t.sin().powi(3);
-                let y = 13.0 * t.cos()
-                    - 5.0 * (2.0 * t).cos()
-                    - 2.0 * (3.0 * t).cos()
-                    - (4.0 * t).cos();
-                center + Vec2::new(side * x, -y) * scale + offset
-            })
-            .collect();
-        let (image, target) = match second {
-            Some(second) => {
-                let half = if side < 0.0 {
-                    Rect::from_min_max(whole.min, Pos2::new(center.x, whole.bottom()))
-                } else {
-                    Rect::from_min_max(Pos2::new(center.x, whole.top()), whole.max)
-                };
-                (if side < 0.0 { first } else { second }, half)
-            }
-            None => (first, whole),
-        };
-        fan(p, image.0, center + offset, &points, |pos| {
-            cover_uv(pos - offset, target, image.1)
-        });
-        let mut outline = points.clone();
-        outline.push(points[0]);
-        p.add(egui::Shape::line(outline, Stroke::new(2.0, theme.accent)));
+    let back = |v: Vec2| center + v * scale;
+
+    // A tampa gira em torno do eixo vertical x = -16 (a dobradiça).
+    let (sin, cos) = (open * PI).sin_cos();
+    let lid = |v: Vec2| {
+        let reach = v.x + 16.0;
+        let depth = 1.0 + sin * reach / 32.0 * 0.16;
+        center + Vec2::new(-16.0 + reach * cos, v.y * depth) * scale
+    };
+
+    // Sombra e corrente ficam atrás do medalhão.
+    let shadow = |v: Vec2| back(v) + Vec2::new(3.0, 5.0);
+    heart_fill(p, egui::TextureId::default(), 1.02, &shadow, |_| {
+        (egui::epaint::WHITE_UV, Color32::from_black_alpha(70))
+    });
+    let notch = back(heart_point(0.0));
+    let bail = notch - Vec2::new(0.0, 7.0);
+    for side in [-1.0_f32, 1.0] {
+        let from = Pos2::new(area.center().x + side * area.width() * 0.34, area.top() - 12.0);
+        chain(p, from, bail - Vec2::new(-side * 2.0, 4.0), 7.0);
     }
-    // Argola e corrente.
-    let top = center + Vec2::new(0.0, -5.0) * scale;
-    p.line_segment(
-        [Pos2::new(area.center().x, area.top() - 10.0), top],
-        Stroke::new(1.0, alpha(theme.accent, 120)),
-    );
-    p.circle_stroke(top, 3.0, Stroke::new(1.5, theme.accent));
+
+    // Fundo (um pouco deslocado dá a espessura de medalhão fechado).
+    let thickness = |v: Vec2| back(v) + Vec2::new(1.6, 2.0);
+    gold_shell(p, &thickness);
+    if open > 0.0 {
+        inside(p, &back, |v| v, Some(first));
+    }
+
+    if cos >= 0.0 {
+        gold_shell(p, &lid);
+        front_details(p, &lid);
+    } else {
+        inside(p, &lid, |v| Vec2::new(-v.x, v.y), second);
+    }
+
+    // Dobradiça.
+    let hinge = back(Vec2::new(-16.0, -3.5));
+    for k in [-1.0_f32, 0.0, 1.0] {
+        let knuckle = Rect::from_center_size(hinge + Vec2::new(0.0, k * 4.6), Vec2::new(4.0, 4.0));
+        p.rect(knuckle, CornerRadius::same(2), GOLD, Stroke::new(0.8, GOLD_DARK), egui::StrokeKind::Inside);
+    }
+
+    // Argola que prende o coração na corrente.
+    p.circle_stroke(bail - Vec2::new(0.0, 3.0), 4.0, Stroke::new(2.0, GOLD));
+    let drop = Rect::from_center_size(bail + Vec2::new(0.0, 4.0), Vec2::new(6.0, 11.0));
+    p.rect(drop, CornerRadius::same(3), GOLD, Stroke::new(1.0, GOLD_DARK), egui::StrokeKind::Inside);
 }
 
 fn local_time() -> libc::tm {

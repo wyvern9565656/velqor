@@ -193,7 +193,9 @@ impl VelqorApp {
                 }
                 PanelStyle::Outline => {
                     p.rect_filled(rect, radius, alpha(theme.bg, 120));
-                    (130, 0)
+                    // Mesma cor que tinge os painéis (capa + destaque), sem escurecer.
+                    edge = shell.colorful;
+                    (190, 0)
                 }
                 PanelStyle::Amoled => {
                     p.rect_filled(rect, radius, Color32::BLACK);

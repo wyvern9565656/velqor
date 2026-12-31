@@ -109,6 +109,7 @@ impl VelqorApp {
         let mut say_like = false;
         let mut open_artist_track: Option<Track> = None;
         let mut open_album_track: Option<Track> = None;
+        let mut open_menu: Option<(Track, Pos2)> = None;
         if let Some(t) = self.current() {
             text(
                 p,
@@ -118,7 +119,8 @@ impl VelqorApp {
                 Weight::SemiBold,
                 theme.accent,
             );
-            let title_s = fit(p, &t.title, info_w - 30.0, 16.0, Weight::SemiBold);
+            // Reserva o espaço do coração e do "⋯" ao lado do título.
+            let title_s = fit(p, &t.title, info_w - 60.0, 16.0, Weight::SemiBold);
             let title_w = p
                 .layout_no_wrap(title_s.clone(), font(16.0, Weight::SemiBold), theme.text)
                 .size()
@@ -145,6 +147,19 @@ impl VelqorApp {
             .clicked()
             {
                 say_like = true;
+            }
+            let more = Rect::from_center_size(
+                Pos2::new(heart.right() + 14.0, art.top() + 25.0),
+                Vec2::splat(24.0),
+            );
+            if icon_button(ui, more, Icon::More, 16.0, theme.text_dim, false, theme)
+                .on_hover_text(tr("Mais opções"))
+                .clicked()
+            {
+                open_menu = Some((
+                    t.clone(),
+                    Pos2::new(more.right() - 208.0, more.bottom() + 4.0),
+                ));
             }
             let title_hit = ui
                 .interact(
@@ -216,6 +231,10 @@ impl VelqorApp {
         }
         if say_like {
             self.toggle_like();
+        }
+        if let Some((t, pos)) = open_menu {
+            let queue_index = self.tracks.iter().position(|x| x.id == t.id);
+            self.open_track_menu(t, pos, queue_index);
         }
         if let Some(t) = open_artist_track {
             self.open_artist_of(&t);
@@ -303,9 +322,9 @@ impl VelqorApp {
             self.imm_lyric_last = None;
         }
 
-        let center_from = info_x + info_w + 24.0;
-        let center_to = vol.left() - 24.0;
-        let cx = (center_from + center_to) * 0.5;
+        // Centro fixo do cartão: os controles ficam ancorados no meio da
+        // barra, sem depender do título nem da largura dos blocos laterais.
+        let cx = rect.center().x;
         let cy = rect.top() + 40.0;
 
         if icon_button(
@@ -421,7 +440,9 @@ impl VelqorApp {
             text_center(p, badge, "1", 7.0, Weight::Bold, theme.on_accent);
         }
 
-        let bar_w = (center_to - center_from - 20.0).min(420.0).max(140.0);
+        let left_room = (cx - group.right() - 6.0).max(70.0);
+        let right_room = (vol.left() - 6.0 - cx).max(70.0);
+        let bar_w = (left_room.min(right_room) * 2.0).clamp(140.0, 420.0);
         let bar = Rect::from_min_size(
             Pos2::new(cx - bar_w * 0.5, rect.top() + 79.0),
             Vec2::new(bar_w, 3.0),

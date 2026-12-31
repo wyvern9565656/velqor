@@ -218,7 +218,11 @@ impl VelqorApp {
                                     }
                                 }
                                 let text_x = row.left() + 40.0;
-                                let has_remove = from_tracks && (resp.hovered() || playing);
+                                // O hover da linha some quando o ponteiro entra no
+                                // botão X; por isso a visibilidade usa o retângulo
+                                // da linha, e não `resp.hovered()`.
+                                let row_hovered = ui.rect_contains_pointer(row);
+                                let has_remove = from_tracks && (row_hovered || playing);
                                 let text_w =
                                     (width - if has_remove { 74.0 } else { 76.0 }).max(60.0);
                                 text(
@@ -238,17 +242,28 @@ impl VelqorApp {
                                     theme.text_faint,
                                 );
                                 let mut time_right = row.right() - 6.0;
-                                if has_remove {
-                                    let del = Rect::from_center_size(
-                                        Pos2::new(row.right() - 14.0, row.center().y),
-                                        Vec2::splat(22.0),
-                                    );
-                                    let del_resp = ui.interact(
+                                let del = Rect::from_center_size(
+                                    Pos2::new(row.right() - 14.0, row.center().y),
+                                    Vec2::splat(22.0),
+                                );
+                                // Registra o X em toda linha da fila (mesmo
+                                // invisível) para o hit-test do próximo quadro
+                                // já conhecer a área e o clique não cair na linha.
+                                let del_resp = if from_tracks {
+                                    Some(ui.interact(
                                         del,
                                         ui.scope_id().with(("queue-del", i)),
                                         Sense::click(),
-                                    );
-                                    if del_resp.hovered() {
+                                    ))
+                                } else {
+                                    None
+                                };
+                                let del_clicked = del_resp
+                                    .as_ref()
+                                    .map(|r| r.clicked())
+                                    .unwrap_or(false);
+                                if has_remove {
+                                    if del_resp.as_ref().is_some_and(|r| r.hovered()) {
                                         p.rect_filled(
                                             del,
                                             crate::ui::cr(6),
@@ -263,10 +278,10 @@ impl VelqorApp {
                                         theme.text_dim,
                                         1.3,
                                     );
-                                    if del_resp.clicked() {
-                                        remove = Some(i);
-                                    }
                                     time_right = row.right() - 30.0;
+                                }
+                                if del_clicked {
+                                    remove = Some(i);
                                 }
                                 text_right(
                                     p,
@@ -280,7 +295,7 @@ impl VelqorApp {
                                     drag_from = Some(i);
                                     drag_to = Some(i);
                                 }
-                                if resp.clicked() {
+                                if resp.clicked() && !del_clicked {
                                     play = Some(i);
                                 }
                                 if resp.secondary_clicked() {

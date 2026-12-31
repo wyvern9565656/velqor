@@ -1875,9 +1875,9 @@ fn normalize_cookies(input: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Tries the browsers available on this machine and returns a raw cookie
-/// header. Only names are used for deduplication, values never leave this
-/// module except into RustyPipe's local cache.
+/// Tenta o navegador Brave, Chrome, Chromium e Firefox, para pegar cookies do YouTube. Retorna um cookie
+/// cabeçalho. Somente os nomes são usados para deduplicação; os valores nunca
+/// deixam este módulo, exceto para o cache local do RustyPipe.
 pub fn import_browser_cookies() -> Result<String, String> {
     let mut found = Vec::new();
     let mut errors = Vec::new();

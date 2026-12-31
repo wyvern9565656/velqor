@@ -302,6 +302,9 @@ pub enum WidgetKind {
     Clock,
     Image,
     Disc,
+    Calendar,
+    Note,
+    Waves,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -328,6 +331,9 @@ pub struct SideWidget {
     pub image: Option<PathBuf>,
     pub image2: Option<PathBuf>,
     pub caption: String,
+    /// Fundo do recado; `None` = transparente.
+    #[serde(default)]
+    pub note_color: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

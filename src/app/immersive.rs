@@ -8,25 +8,29 @@ use crate::lyrics::ParsedLyrics;
 
 /// Disco com a capa estampada: anel com textura (o furo é vazado de verdade),
 /// borda de vinil, sulcos e o anel central. `angle` em radianos.
-fn draw_disc(
+pub(super) fn draw_disc(
     p: &egui::Painter,
     center: Pos2,
     radius: f32,
     angle: f32,
-    cover: Option<egui::TextureId>,
+    // Textura e proporção (largura/altura); a imagem é cortada ao centro.
+    cover: Option<(egui::TextureId, f32)>,
     base: Color32,
 ) {
     const SEG: u32 = 120;
     let hole = radius * 0.07;
-    let mut mesh = egui::epaint::Mesh::with_texture(cover.unwrap_or_default());
+    let mut mesh = egui::epaint::Mesh::with_texture(cover.map(|(id, _)| id).unwrap_or_default());
     let tint = if cover.is_some() { Color32::WHITE } else { base };
     for i in 0..=SEG {
         let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
         for r in [hole, radius] {
             let (s, c) = (a + angle).sin_cos();
-            let uv = if cover.is_some() {
+            let uv = if let Some((_, aspect)) = cover {
                 let k = 0.5 * r / radius;
-                Pos2::new(0.5 + k * a.cos(), 0.5 + k * a.sin())
+                Pos2::new(
+                    0.5 + k * a.cos() * (1.0 / aspect).min(1.0),
+                    0.5 + k * a.sin() * aspect.min(1.0),
+                )
             } else {
                 egui::epaint::WHITE_UV
             };
@@ -308,7 +312,7 @@ impl VelqorApp {
             disc_center,
             radius,
             self.disc_angle,
-            cover.as_ref().map(|(tex, _)| tex.id()),
+            cover.as_ref().map(|(tex, _)| (tex.id(), 1.0)),
             mix(theme.panel_hi, tint, 0.45),
         );
         p.rect_filled(

@@ -5,8 +5,7 @@
 pub(crate) static TABLE: &[(&str, &str, &str)] = &[
     ("Ajustes salvos", "Settings saved", "Ajustes guardados"),
     ("Cor de destaque", "Accent color", "Color de acento"),
-    ("Modo vidro", "Glass mode", "Modo cristal"),
-    ("Cores da capa", "Cover colors", "Colores de la portada"),
+    ("Cores imersiva", "Immersive colors", "Colores inmersivos"),
     ("Ligado: painéis, cards e o player mudam de cor conforme a capa da música.\nDesligado: usam só a cor de destaque.", "On: panels, cards and the player change color to match the song's cover.\nOff: they only use the accent color.", "Activado: los paneles, tarjetas y el reproductor cambian de color según la portada de la canción.\nDesactivado: solo usan el color de acento."),
     ("Opacidade", "Opacity", "Opacidad"),
     ("Cor de fundo", "Background color", "Color de fondo"),

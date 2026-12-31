@@ -1071,3 +1071,32 @@ pub fn scroll_style(ctx: &egui::Context, theme: &Theme) {
     ctx.set_style_of(egui::Theme::Light, style);
     ctx.set_theme(egui::ThemePreference::Dark);
 }
+
+/// Manter a UI igual o restante.
+pub fn slider(ui: &mut Ui, label: &str, value: &mut f32, min: f32, max: f32, step: f32, suffix: f32, theme: &Theme) -> bool {
+    let size = eframe::egui::Vec2::new(ui.available_width(), 38.0);
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let mut changed = false;
+    if resp.clicked() || resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let mut v = min + ((pos.x - r.left()) / r.width()).clamp(0.0, 1.0) * (max - min);
+            if step > 0.0 {
+                v = (v / step).round() * step;
+            }
+            changed = v != *value;
+            *value = v;
+        }
+    }
+    let p = ui.painter();
+    let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
+    text(p, Pos2::new(r.left(), r.top() + 2.0), label, 10.5, Weight::Medium, theme.text_dim);
+    text_right(p, Pos2::new(r.right(), r.top() + 2.0), format!("{:.0}%", *value * suffix), 10.5, Weight::Medium, theme.accent);
+    let bar = Rect::from_min_size(Pos2::new(r.left(), r.top() + 26.0), eframe::egui::Vec2::new(r.width(), 4.0));
+    p.rect_filled(bar, cr(2), theme.panel_hi);
+    let mut fill = bar;
+    fill.set_width(bar.width() * t);
+    p.rect_filled(fill, cr(2), theme.accent);
+    p.circle_filled(Pos2::new(fill.right(), bar.center().y), 6.0, theme.text);
+    resp.on_hover_cursor(CursorIcon::PointingHand);
+    changed
+}

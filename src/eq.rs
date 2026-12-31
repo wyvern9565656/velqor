@@ -396,17 +396,9 @@ pub(crate) fn draw_tab(
         bx += w + 6.0;
     }
     let ry = fy + 52.0;
-    let slider = Rect::from_min_size(Pos2::new(body.left(), ry), Vec2::new(body.width(), 20.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(slider), |ui| {
-        ui.spacing_mut().slider_width = 260.0;
-        ui.visuals_mut().override_text_color = Some(theme.text_dim);
-        ui.visuals_mut().widgets.inactive.bg_fill = theme.panel_hi;
-        let slider = egui::Slider::new(&mut settings.reverb, 0.0..=1.0)
-            .text("Reverb")
-            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
-        if ui.add(slider).changed() {
-            changed = true;
-        }
+    let area = Rect::from_min_size(Pos2::new(body.left(), ry - 6.0), Vec2::new(body.width(), 38.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        changed |= ui::slider(ui, "Reverb", &mut settings.reverb, 0.0, 1.0, 0.0, 100.0, theme);
     });
 
     if preset_from_sliders && !on {

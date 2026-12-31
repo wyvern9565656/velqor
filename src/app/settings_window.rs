@@ -39,7 +39,7 @@ impl VelqorApp {
 
                 let sidebar =
                     Rect::from_min_max(rect.min, Pos2::new(rect.left() + 202.0, rect.bottom()));
-                p.rect_filled(sidebar, crate::ui::cr(14), shell_theme.panel);
+                p.rect_filled(sidebar, CornerRadius::same(14), shell_theme.panel);
                 p.vline(
                     sidebar.right(),
                     sidebar.y_range(),
@@ -79,11 +79,11 @@ impl VelqorApp {
                         .interact(tab_rect, id, Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     if active {
-                        p.rect_filled(tab_rect, crate::ui::cr(8), shell_theme.accent_soft);
+                        p.rect_filled(tab_rect, CornerRadius::same(8), shell_theme.accent_soft);
                     } else if resp.hovered() {
                         p.rect_filled(
                             tab_rect,
-                            crate::ui::cr(8),
+                            CornerRadius::same(8),
                             Color32::from_white_alpha(6),
                         );
                     }
@@ -118,7 +118,7 @@ impl VelqorApp {
                     if resp.clicked() {
                         new_tab = Some(tab);
                     }
-                    ty += 42.0;
+                    ty += 44.0;
                 }
 
                 let content =
@@ -215,7 +215,6 @@ impl VelqorApp {
                         if crate::eq::draw_tab(ui, body, &shell_theme, &mut self.draft) {
                             if let Some(a) = &self.audio {
                                 a.set_eq(&self.draft);
-                                a.set_speed(self.draft.playback_speed);
                             }
                         }
                     }
@@ -246,7 +245,7 @@ impl VelqorApp {
                 if reset_resp.hovered() {
                     p.rect_filled(
                         reset_rect,
-                        crate::ui::cr(8),
+                        CornerRadius::same(8),
                         Color32::from_white_alpha(6),
                     );
                 }
@@ -396,11 +395,11 @@ impl VelqorApp {
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if scan_resp.hovered() {
-            p.rect_filled(scan_rect, crate::ui::cr(8), theme.panel_hi);
+            p.rect_filled(scan_rect, CornerRadius::same(8), theme.panel_hi);
         }
         p.rect_stroke(
             scan_rect,
-            crate::ui::cr(8),
+            CornerRadius::same(8),
             Stroke::new(1.0, theme.border),
             StrokeKind::Inside,
         );
@@ -435,7 +434,7 @@ impl VelqorApp {
             );
             p.rect(
                 card,
-                crate::ui::cr(8),
+                CornerRadius::same(8),
                 theme.panel_hi,
                 Stroke::new(1.0, theme.border_soft),
                 StrokeKind::Inside,
@@ -497,7 +496,7 @@ impl VelqorApp {
         let drop = Rect::from_min_size(Pos2::new(body.left(), drop_y), Vec2::new(w, drop_h));
         p.rect(
             drop,
-            crate::ui::cr(8),
+            CornerRadius::same(8),
             Color32::TRANSPARENT,
             Stroke::new(1.0, theme.border),
             StrokeKind::Inside,
@@ -525,7 +524,7 @@ impl VelqorApp {
         if !self.add_folder_focus && self.add_folder.is_empty() {
             p.rect(
                 input,
-                crate::ui::cr(6),
+                CornerRadius::same(6),
                 theme.panel,
                 Stroke::new(1.0, theme.border_soft),
                 StrokeKind::Inside,
@@ -546,7 +545,7 @@ impl VelqorApp {
         } else {
             p.rect(
                 input,
-                crate::ui::cr(6),
+                CornerRadius::same(6),
                 theme.panel,
                 Stroke::new(1.0, theme.border),
                 StrokeKind::Inside,
@@ -612,7 +611,7 @@ impl VelqorApp {
         );
         p.rect(
             card,
-            crate::ui::cr(8),
+            CornerRadius::same(8),
             theme.panel_hi,
             Stroke::new(1.0, theme.border_soft),
             StrokeKind::Inside,
@@ -660,9 +659,9 @@ impl VelqorApp {
             theme.accent,
         );
         let bar = Rect::from_min_size(Pos2::new(body.left(), vy + 26.0), Vec2::new(w, 4.0));
-        p.rect_filled(bar, crate::ui::cr(2), theme.panel_hi);
+        p.rect_filled(bar, CornerRadius::same(2), theme.panel_hi);
         let fill = Rect::from_min_size(bar.min, Vec2::new(bar.width() * self.volume, 4.0));
-        p.rect_filled(fill, crate::ui::cr(2), theme.accent);
+        p.rect_filled(fill, CornerRadius::same(2), theme.accent);
         p.circle_filled(
             Pos2::new(bar.left() + bar.width() * self.volume, bar.center().y),
             6.0,
@@ -693,24 +692,24 @@ impl VelqorApp {
         text_right(
             p,
             Pos2::new(body.right(), sy),
-            format!("{:.2}x", self.look().playback_speed),
+            format!("{:.2}x", self.settings.playback_speed),
             10.5,
             Weight::Medium,
             theme.accent,
         );
         let sbar = Rect::from_min_size(Pos2::new(body.left(), sy + 26.0), Vec2::new(w, 4.0));
-        p.rect_filled(sbar, crate::ui::cr(2), theme.panel_hi);
+        p.rect_filled(sbar, CornerRadius::same(2), theme.panel_hi);
         let sfill = Rect::from_min_size(
             sbar.min,
             Vec2::new(
-                sbar.width() * ((self.look().playback_speed - 0.5) / 1.5),
+                sbar.width() * ((self.settings.playback_speed - 0.5) / 1.5),
                 4.0,
             ),
         );
-        p.rect_filled(sfill, crate::ui::cr(2), theme.accent);
+        p.rect_filled(sfill, CornerRadius::same(2), theme.accent);
         p.circle_filled(
             Pos2::new(
-                sbar.left() + sbar.width() * ((self.look().playback_speed - 0.5) / 1.5),
+                sbar.left() + sbar.width() * ((self.settings.playback_speed - 0.5) / 1.5),
                 sbar.center().y,
             ),
             6.0,
@@ -766,7 +765,7 @@ impl VelqorApp {
                 .hovered();
             p.rect(
                 r,
-                crate::ui::cr(6),
+                CornerRadius::same(6),
                 if hovered {
                     Color32::from_white_alpha(8)
                 } else {
@@ -796,7 +795,7 @@ impl VelqorApp {
         let resp = ui.interact(cancel, ui.scope_id().with("sleep-cancel"), Sense::click());
         p.rect(
             cancel,
-            crate::ui::cr(6),
+            CornerRadius::same(6),
             if resp.hovered() {
                 Color32::from_white_alpha(8)
             } else {
@@ -837,7 +836,7 @@ impl VelqorApp {
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             p.rect(
                 r,
-                crate::ui::cr(8),
+                CornerRadius::same(8),
                 if active { theme.accent_soft } else { theme.panel_hi },
                 Stroke::new(1.0, if active { theme.accent } else { theme.border_soft }),
                 StrokeKind::Inside,
