@@ -60,15 +60,28 @@ pub struct SystemFont {
     pub bold: Option<PathBuf>,
 }
 
-/// Fontes TTF/OTF do sistema, via `fc-list`.
+/// Fontes TTF/OTF do sistema, via `fc-list`. O resultado é cacheado: rodar
+/// `fc-list` a cada abertura de janela custava centenas de milissegundos.
 pub fn system_fonts() -> Vec<SystemFont> {
-    let Ok(out) = std::process::Command::new("fc-list")
-        .args(["--format", "%{family[0]}\t%{style[0]}\t%{file}\n"])
-        .output()
-    else {
-        return Vec::new();
-    };
-    parse_fc_list(&String::from_utf8_lossy(&out.stdout))
+    static CACHE: std::sync::OnceLock<Vec<SystemFont>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let started = std::time::Instant::now();
+            let Ok(out) = std::process::Command::new("fc-list")
+                .args(["--format", "%{family[0]}\t%{style[0]}\t%{file}\n"])
+                .output()
+            else {
+                crate::log_warn!("fc-list indisponível; usando só a fonte embutida");
+                return Vec::new();
+            };
+            let fonts = parse_fc_list(&String::from_utf8_lossy(&out.stdout));
+            let ms = started.elapsed().as_millis();
+            if ms >= 100 {
+                crate::log_info!("fc-list: {} fontes em {} ms", fonts.len(), ms);
+            }
+            fonts
+        })
+        .clone()
 }
 
 fn parse_fc_list(text: &str) -> Vec<SystemFont> {

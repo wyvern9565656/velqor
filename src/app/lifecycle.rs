@@ -14,7 +14,7 @@ pub(super) fn load_home() -> Vec<Track> {
 }
 
 pub(super) fn save_home(tracks: &[Track]) {
-    crate::storage::write_json(&home_path(), &tracks);
+    crate::storage::write_json_async(&home_path(), &tracks);
 }
 
 pub(super) fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
@@ -35,12 +35,16 @@ pub(super) fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
 impl VelqorApp {
     /// Prepara um contexto gráfico novo (primeira abertura ou volta da bandeja).
     pub fn attach(&mut self, ctx: &egui::Context) {
+        crate::logger::heartbeat();
+        crate::log_info!("janela anexada (primeira abertura ou volta da bandeja)");
         ui::set_style(&self.settings);
         ui::install_fonts(ctx, &self.settings.font_family);
         self.applied_font = self.settings.font_family.clone();
         self.applied_scale = 1.0;
         self.logo_mark = load_logo(ctx);
         self.covers.clear();
+        self.cover_accents.clear();
+        self.cover_order.clear();
         self.cover_pending.clear();
         self.cover_backlog.clear();
         self.ui_frames = 0;
@@ -58,7 +62,14 @@ impl VelqorApp {
             self.wallpaper_rx = Some(rx);
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Wallpaper::load(&ctx, &path));
+                let started = std::time::Instant::now();
+                let wallpaper = Wallpaper::load(&ctx, &path);
+                crate::log_info!(
+                    "papel de parede restaurado em {} ms (ok: {})",
+                    started.elapsed().as_millis(),
+                    wallpaper.is_some()
+                );
+                let _ = tx.send((wallpaper, None));
                 ctx.request_repaint();
             });
         }
@@ -69,6 +80,7 @@ impl VelqorApp {
         if !self.to_tray || self.quitting {
             return false;
         }
+        crate::log_info!("janela escondida na bandeja (headless)");
         self.headless = true;
         self.settings_open = false;
         self.connect_open = false;
@@ -79,22 +91,22 @@ impl VelqorApp {
         self.wallpaper = None;
         self.wallpaper_rx = None;
         self.covers.clear();
+        self.cover_accents.clear();
+        self.cover_order.clear();
         self.cover_backlog.clear();
         self.system_fonts = None;
-        // SAFETY: só devolve ao sistema a memória já liberada.
-        #[cfg(target_env = "gnu")]
-        unsafe {
-            libc::malloc_trim(0);
-        }
+        crate::trim_memory();
         true
     }
 
     /// Laço sem janela. `true` para reabrir, `false` para encerrar.
     pub fn run_in_tray(&mut self) -> bool {
+        crate::log_info!("modo bandeja iniciado");
         // Contexto vazio: nunca desenha, só satisfaz a assinatura do laço.
         let ctx = egui::Context::default();
         let mut last = std::time::Instant::now();
         loop {
+            crate::logger::heartbeat();
             let wait = if self.playback.playing { 250 } else { 500 };
             let command = self
                 .tray
@@ -102,8 +114,14 @@ impl VelqorApp {
                 .recv_timeout(Duration::from_millis(wait))
                 .ok();
             match command {
-                Some(TrayCommand::Show) => return true,
-                Some(TrayCommand::Quit) => break,
+                Some(TrayCommand::Show) => {
+                    crate::log_info!("pedido para reabrir a janela vindo da bandeja");
+                    return true;
+                }
+                Some(TrayCommand::Quit) => {
+                    crate::log_info!("pedido para encerrar vindo da bandeja");
+                    break;
+                }
                 Some(other) => self.apply_tray(other),
                 None => {}
             }
@@ -119,6 +137,8 @@ impl VelqorApp {
         }
         self.flush_listening();
         save_settings(&self.settings);
+        crate::storage::flush_writes();
+        crate::log_info!("modo bandeja encerrado");
         false
     }
 
@@ -170,8 +190,57 @@ impl VelqorApp {
         let (tx, rx) = channel();
         self.watcher_rx = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(LibraryWatcher::new(&dirs));
+            let watcher = LibraryWatcher::new(&dirs);
+            if watcher.is_none() {
+                crate::log_warn!("não consegui observar as pastas da biblioteca (notify)");
+            }
+            let _ = tx.send(watcher);
         });
+    }
+
+    /// Resultados de trabalhos que saíram da thread da interface (cópia de
+    /// faixa, importação de cookies).
+    pub(super) fn poll_background_tasks(&mut self) {
+        if let Some(recv) = self.copy_rx.as_ref().map(|rx| rx.try_recv()) {
+            match recv {
+                Ok(result) => {
+                    self.copy_rx = None;
+                    let reload = std::mem::take(&mut self.copy_reload);
+                    match result {
+                        Ok(msg) => {
+                            self.set_status(msg);
+                            if reload {
+                                self.reload_library();
+                            }
+                        }
+                        Err(err) => self.set_status(err),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.copy_rx = None,
+            }
+        }
+        if let Some(recv) = self.browser_cookie_rx.as_ref().map(|rx| rx.try_recv()) {
+            match recv {
+                Ok(result) => {
+                    self.browser_cookie_rx = None;
+                    match result {
+                        Ok(cookies) => {
+                            self.cookie_input = cookies;
+                            self.cookie_auto_msg =
+                                Some(tr("Sessão encontrada. Clique em Conectar.").into());
+                            self.yt_error = None;
+                        }
+                        Err(err) => {
+                            self.cookie_auto_msg = None;
+                            self.yt_error = Some(err);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.browser_cookie_rx = None,
+            }
+        }
     }
 
     /// Recebe o que foi carregado em segundo plano.
@@ -180,10 +249,27 @@ impl VelqorApp {
             self.library_watcher = watcher;
             self.watcher_rx = None;
         }
-        if let Some(Ok(wallpaper)) = self.wallpaper_rx.as_ref().map(|rx| rx.try_recv()) {
-            self.wallpaper = wallpaper;
-            self.wallpaper_started = ctx.input(|i| i.time);
+        if let Some(Ok((wallpaper, requested))) = self.wallpaper_rx.as_ref().map(|rx| rx.try_recv()) {
             self.wallpaper_rx = None;
+            crate::trim_memory();
+            if let Some(path) = requested {
+                match wallpaper {
+                    Some(wallpaper) => {
+                        self.wallpaper = Some(wallpaper);
+                        self.wallpaper_started = ctx.input(|i| i.time);
+                        self.wallpaper_input = path.to_string_lossy().into_owned();
+                        self.settings.wallpaper = Some(path.clone());
+                        self.draft.wallpaper = Some(path);
+                        save_settings(&self.settings);
+                        self.set_status(tr("Papel de parede aplicado"));
+                    }
+                    None => self.set_status(tr("Não consegui abrir essa imagem")),
+                }
+            } else if wallpaper.is_some() {
+                self.wallpaper = wallpaper;
+                self.wallpaper_started = ctx.input(|i| i.time);
+            }
+            crate::log_info!("papel de parede aplicado; RSS {:.0} MB", crate::rss_mb());
         }
         // Só depois da primeira tela desenhada e da abertura.
         if self.ui_frames > 2 && self.splash.is_none() {

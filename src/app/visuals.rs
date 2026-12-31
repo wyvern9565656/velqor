@@ -13,6 +13,29 @@ impl VelqorApp {
             let Some(splash) = self.splash.as_mut() else {
                 return None;
             };
+
+            // Inicia a pré-decodificação dos quadros na primeira chamada.
+            if splash.preload_rx.is_none() {
+                splash.preload_rx = Some(crate::splash::preload_frames());
+                crate::log_debug!("splash: pré-decodificação iniciada em background");
+            }
+
+            // Processa quadros que já ficaram prontos na thread de background.
+            if let Some(rx) = &splash.preload_rx {
+                while let Ok((idx, image)) = rx.try_recv() {
+                    if idx == usize::MAX {
+                        // Sentinela: terminou a pré-decodificação.
+                        splash.preload_rx = None;
+                        crate::log_debug!(
+                            "splash: pré-decodificação concluída ({} quadros prontos)",
+                            splash.decoded.len()
+                        );
+                        break;
+                    }
+                    splash.decoded.insert(idx, image);
+                }
+            }
+
             let now = ctx.input(|i| i.time);
             let short = self.settings.splash_mode == crate::model::SplashMode::Short;
             let start = crate::splash::START_FRAME.min(splash.frame_count().saturating_sub(1));
@@ -41,7 +64,14 @@ impl VelqorApp {
             let idx = start + (elapsed * fps) as usize;
             let idx = idx.min(splash.frame_count().saturating_sub(1));
             if idx != splash.index || splash.texture.is_none() {
-                if let Some(image) = crate::splash::decode(idx) {
+                // Usa o quadro já decodificado em background, se houver; senão
+                // decodifica síncrono como fallback (não deve acontecer com
+                // frequência porque a thread de background fica à frente).
+                let image = splash.decoded.get(&idx).cloned().or_else(|| {
+                    crate::log_warn!("splash: decodificando quadro {idx} na UI thread (atraso)");
+                    crate::splash::decode(idx)
+                });
+                if let Some(image) = image {
                     match &mut splash.texture {
                         Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
                         None => {
@@ -62,6 +92,8 @@ impl VelqorApp {
         };
         if fade_done {
             self.splash = None;
+            crate::trim_memory();
+            crate::log_info!("splash concluída; RSS {:.0} MB", crate::rss_mb());
             return None;
         }
         ctx.request_repaint();
@@ -199,21 +231,28 @@ impl VelqorApp {
             self.set_status(tr("Arquivo de papel de parede não encontrado"));
             return;
         }
-        match Wallpaper::load(ctx, &path) {
-            Some(wallpaper) => {
-                self.wallpaper = Some(wallpaper);
-                self.wallpaper_started = ctx.input(|i| i.time);
-                self.wallpaper_input = path.to_string_lossy().into_owned();
-                self.settings.wallpaper = Some(path.clone());
-                self.draft.wallpaper = Some(path);
-                save_settings(&self.settings);
-                self.set_status(tr("Papel de parede aplicado"));
-            }
-            None => self.set_status(tr("Não consegui abrir essa imagem")),
-        }
+        // Um GIF grande leva segundos para decodificar: sai da thread da UI e o
+        // resultado entra em `poll_startup` como o do papel de parede salvo.
+        let (tx, rx) = channel();
+        self.wallpaper_rx = Some(rx);
+        let ctx = ctx.clone();
+        self.set_status(tr("Carregando papel de parede…"));
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let wallpaper = Wallpaper::load(&ctx, &path);
+            crate::log_info!(
+                "papel de parede '{}' carregado em {} ms (ok: {})",
+                path.display(),
+                started.elapsed().as_millis(),
+                wallpaper.is_some()
+            );
+            let _ = tx.send((wallpaper, Some(path)));
+            ctx.request_repaint();
+        });
     }
 
     pub(super) fn clear_wallpaper(&mut self) {
+        crate::log_info!("papel de parede removido");
         self.wallpaper = None;
         self.wallpaper_input.clear();
         self.settings.wallpaper = None;

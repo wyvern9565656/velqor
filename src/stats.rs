@@ -81,8 +81,22 @@ impl StatsStore {
     }
 
     pub fn save(&self) {
-        crate::storage::write_json(&stats_path(), self);
+        crate::storage::write_json_async(&stats_path(), self);
     }
+}
+
+/// Resultado do último `aggregate` da página Estatísticas, reaproveitado
+/// entre quadros enquanto eventos, filtro e minuto não mudarem. Agregar os
+/// eventos (milhares) a cada quadro era trabalho repetido à toa.
+pub(crate) struct AggCache {
+    kind: u8,
+    period: u8,
+    len: usize,
+    first_ts: u64,
+    last_ts: u64,
+    minute: u64,
+    items: Vec<Item>,
+    sum: Summary,
 }
 
 fn now_secs() -> u64 {
@@ -116,7 +130,7 @@ struct Item {
     sample: Track,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Summary {
     secs: f64,
     plays: u32,
@@ -479,7 +493,35 @@ impl VelqorApp {
             2 => Period::Days7,
             _ => Period::All,
         };
-        let (items, sum) = aggregate(&self.stats.events, period, kind);
+        let minute = now_secs() / 60;
+        let first_ts = self.stats.events.first().map(|e| e.ts).unwrap_or(0);
+        let last_ts = self.stats.events.last().map(|e| e.ts).unwrap_or(0);
+        let cache_ok = self.stats_cache.as_ref().is_some_and(|c| {
+            c.kind == self.stats_kind
+                && c.period == self.stats_period
+                && c.len == self.stats.events.len()
+                && c.first_ts == first_ts
+                && c.last_ts == last_ts
+                && c.minute == minute
+        });
+        let (items, sum) = if cache_ok {
+            let cache = self.stats_cache.as_ref().unwrap();
+            (cache.items.clone(), cache.sum.clone())
+        } else {
+            let _slow = crate::logger::slow("stats.aggregate", 20);
+            let (items, sum) = aggregate(&self.stats.events, period, kind);
+            self.stats_cache = Some(AggCache {
+                kind: self.stats_kind,
+                period: self.stats_period,
+                len: self.stats.events.len(),
+                first_ts,
+                last_ts,
+                minute,
+                items: items.clone(),
+                sum: sum.clone(),
+            });
+            (items, sum)
+        };
 
         // ---- Resumo ----
         let cards = [

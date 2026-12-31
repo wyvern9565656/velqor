@@ -85,10 +85,18 @@ impl VelqorApp {
         if std::mem::replace(&mut self.audio_tried, true) {
             return;
         }
+        crate::logger::heartbeat();
+        let started = std::time::Instant::now();
         self.audio = AudioPlayer::new();
         if let Some(a) = &self.audio {
             a.volume(self.volume);
             a.set_eq(&self.settings);
+        } else {
+            log_warn!("saída de áudio indisponível; reprodução local desligada");
+        }
+        let ms = started.elapsed().as_millis();
+        if ms >= 100 {
+            log_info!("inicialização do áudio levou {} ms", ms);
         }
     }
 
@@ -113,6 +121,12 @@ impl VelqorApp {
         }
         self.loaded_track = Some(track.id.clone());
         self.cache_touch(&track);
+        log_info!(
+            "tocando '{}' — {}{}",
+            track.title,
+            track.artist,
+            if track.source == TrackSource::Local { "" } else { " (YouTube)" }
+        );
         if let Some(audio) = &mut self.audio {
             if audio.load(&track.path) {
                 audio.volume(self.volume);
@@ -122,6 +136,8 @@ impl VelqorApp {
                 } else {
                     audio.pause();
                 }
+            } else {
+                log_warn!("não consegui carregar o áudio de '{}' ({})", track.title, track.path.display());
             }
         }
         // Duração real: do decoder; no AAC do YouTube (ADTS) ele não sabe, então
@@ -557,6 +573,7 @@ impl VelqorApp {
             self.set_status(tr("Faixa do YouTube sem ID"));
             return;
         };
+        log_info!("pedindo stream de '{}' — {}", track.title, track.artist);
         self.stream_pending = Some(track.id.clone());
         self.cache_note_stream(track);
         self.yt.send(YtCommand::Stream {

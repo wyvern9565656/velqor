@@ -276,3 +276,29 @@ pub fn decode(index: usize) -> Option<ColorImage> {
     let size = [image.width() as usize, image.height() as usize];
     Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
 }
+
+/// Pré-decodifica todos os quadros do splash em uma thread de background,
+/// enviando (índice, imagem) à medida que ficam prontos. Evita que a thread da
+/// interface trave decodificando PNGs de 512×512 síncrono a cada quadro.
+pub fn preload_frames() -> std::sync::mpsc::Receiver<(usize, ColorImage)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("velqor-splash".into())
+        .spawn(move || {
+            let total = FRAMES.len();
+            for i in 0..total {
+                match decode(i) {
+                    Some(image) => {
+                        if tx.send((i, image)).is_err() {
+                            break; // receptor desistiu
+                        }
+                    }
+                    None => {
+                        crate::log_warn!("splash: quadro {i} não pôde ser decodificado");
+                    }
+                }
+            }
+            let _ = tx.send((usize::MAX, ColorImage::default())); // sentinela: fim
+        });
+    rx
+}

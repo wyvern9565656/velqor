@@ -138,10 +138,27 @@ impl VelqorApp {
             self.set_status(tr("Baixando do YouTube…"));
             return;
         }
-        match std::fs::copy(&track.path, &dest) {
-            Ok(_) => self.set_status(crate::tr_fmt!("Baixado em {}", "Downloaded to {}", "Descargado en {}", dest.display())),
-            Err(err) => self.set_status(crate::tr_fmt!("Falha ao baixar: {err}", "Download failed: {err}", "Error al descargar: {err}")),
-        }
+        // Copiar um arquivo grande na thread da UI travava o app; o resultado
+        // volta como mensagem de status no próximo quadro.
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.copy_rx = Some(rx);
+        self.copy_reload = false;
+        self.set_status(tr("Copiando faixa…"));
+        let source = track.path.clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let result = match std::fs::copy(&source, &dest) {
+                Ok(_) => Ok(crate::tr_fmt!("Baixado em {}", "Downloaded to {}", "Descargado en {}", dest.display())),
+                Err(err) => Err(crate::tr_fmt!("Falha ao baixar: {err}", "Download failed: {err}", "Error al descargar: {err}")),
+            };
+            crate::log_info!(
+                "cópia de '{}' terminou em {} ms (ok: {})",
+                source.display(),
+                started.elapsed().as_millis(),
+                result.is_ok()
+            );
+            let _ = tx.send(result);
+        });
     }
 
     /// Desenha o menu de contexto, se aberto, e aplica a ação escolhida.

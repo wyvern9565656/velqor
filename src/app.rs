@@ -1,3 +1,4 @@
+use crate::{log_debug, log_info, log_warn};
 use crate::i18n::tr;
 use crate::audio::AudioPlayer;
 use crate::context::CtxMenu;
@@ -64,7 +65,7 @@ use widgets::{
 };
 pub(crate) use widgets::{paint_track_list, TrackListHit};
 pub(crate) use types::{
-    CoverArt, CoverBitmap, Dock, LoadState, Page, Repeat, SearchTab, Shell, Splash, Tab,
+    CoverArt, CoverBitmap, CoverJob, Dock, LoadState, Page, Repeat, SearchTab, Shell, Splash, Tab,
 };
 pub(crate) const DOCK_W: f32 = types::DOCK_W;
 
@@ -195,9 +196,15 @@ pub struct VelqorApp {
     pub(crate) cover_retries: HashMap<String, u8>,
     /// Instante a partir do qual uma capa que falhou pode ser pedida de novo.
     pub(crate) cover_retry_at: HashMap<String, f64>,
-    pub(crate) cover_tx: Sender<(String, CoverBitmap)>,
+    pub(crate) cover_jobs: Sender<CoverJob>,
     pub(crate) cover_rx: Receiver<(String, CoverBitmap)>,
     pub(crate) cover_backlog: std::collections::VecDeque<(String, CoverBitmap)>,
+    /// Ordem de instalação das capas, para descartar as mais antigas quando o
+    /// cache passa do limite (texturas nunca eram liberadas; navegar muito
+    /// acumulava milhares de capas na memória de vídeo).
+    pub(crate) cover_order: std::collections::VecDeque<String>,
+    /// Cache da agregação da página Estatísticas (ver `stats::AggCache`).
+    pub(crate) stats_cache: Option<crate::stats::AggCache>,
     pub(crate) stream_pending: Option<String>,
     pub(crate) streaming_track: Option<String>,
     pub(crate) wallpaper: Option<Wallpaper>,
@@ -252,8 +259,17 @@ pub struct VelqorApp {
     pub(crate) audio_tried: bool,
     /// Atualiza o "Início" uma vez por sessão; até lá vale o da sessão anterior.
     pub(crate) home_refreshed: bool,
-    pub(crate) wallpaper_rx: Option<Receiver<Option<Wallpaper>>>,
+    /// Papel de parede carregado em segundo plano: (resultado, caminho pedido
+    /// na hora — `Some` quando veio do usuário e precisa ser salvo nos ajustes).
+    pub(crate) wallpaper_rx: Option<Receiver<(Option<Wallpaper>, Option<PathBuf>)>>,
     pub(crate) watcher_rx: Option<Receiver<Option<LibraryWatcher>>>,
+    /// Copia de arquivo grande em segundo plano (menu "Baixar faixa").
+    pub(crate) copy_rx: Option<Receiver<Result<String, String>>>,
+    /// A cópia em andamento é um download pedido pelo menu: ao terminar,
+    /// recarrega a biblioteca para a faixa aparecer.
+    pub(crate) copy_reload: bool,
+    /// Importação de cookies do navegador rodando em segundo plano.
+    pub(crate) browser_cookie_rx: Option<Receiver<Result<String, String>>>,
     /// Fonte e escala em uso na janela atual.
     pub(crate) applied_font: String,
     pub(crate) applied_scale: f32,
@@ -265,6 +281,8 @@ pub struct VelqorApp {
 
 impl VelqorApp {
     pub fn new(ctx: &egui::Context, tray: std::rc::Rc<crate::tray::Tray>) -> Self {
+        let started_at = std::time::Instant::now();
+        crate::logger::heartbeat();
         let first_run = !crate::storage::config_dir().join("settings.json").exists();
         let mut settings = load_settings();
         crate::i18n::set_lang(crate::i18n::Lang::from_code(&settings.language));
@@ -288,6 +306,7 @@ impl VelqorApp {
         if tracks.is_empty() {
             tracks = Track::demo();
         }
+        crate::logger::heartbeat();
         let demos = tracks
             .first()
             .map(|t| t.id.starts_with("demo"))
@@ -309,7 +328,10 @@ impl VelqorApp {
                 }
             }
         }
-        let (cover_tx, cover_rx) = channel();
+        // Fila limitada de resultados: se a UI estiver lenta, a thread de capas
+        // espera em vez de acumular bitmaps decodificados na memória.
+        let (cover_tx, cover_rx) = std::sync::mpsc::sync_channel(16);
+        let cover_jobs = covers::start_cover_worker(cover_tx);
         let (login_tx, login_rx) = channel();
         let yt = YtService::new();
         yt.send(YtCommand::CheckAuth);
@@ -422,9 +444,11 @@ impl VelqorApp {
             cover_missing: HashSet::new(),
             cover_retries: HashMap::new(),
             cover_retry_at: HashMap::new(),
-            cover_tx,
+            cover_jobs,
             cover_rx,
             cover_backlog: std::collections::VecDeque::new(),
+            cover_order: std::collections::VecDeque::new(),
+            stats_cache: None,
             stream_pending: None,
             streaming_track: None,
             wallpaper: None,
@@ -471,6 +495,9 @@ impl VelqorApp {
             home_refreshed: false,
             wallpaper_rx: None,
             watcher_rx: None,
+            copy_rx: None,
+            copy_reload: false,
+            browser_cookie_rx: None,
             applied_font: String::new(),
             applied_scale: 1.0,
             system_fonts: None,
@@ -482,6 +509,20 @@ impl VelqorApp {
         // Confere em segundo plano o que mudou nas pastas com o app fechado.
         app.reload_library();
         app.watch_library();
+        crate::logger::heartbeat();
+        crate::log_info!(
+            "app pronto em {} ms (RSS {:.0} MB): {} faixas, {} playlists, {} curtidas, {} eventos, {} no cache, {} pastas, fonte '{}', qualidade {:?}",
+            started_at.elapsed().as_millis(),
+            crate::rss_mb(),
+            app.library_tracks.len(),
+            app.user_playlists.len(),
+            app.remote_liked.len(),
+            app.stats.events.len(),
+            app.cache_index.entries.len(),
+            app.settings.scan_dirs.len(),
+            app.settings.font_family,
+            app.settings.audio_quality
+        );
         app
     }
 
@@ -524,10 +565,20 @@ impl eframe::App for VelqorApp {
         self.logic_saw_ui = self.ui_frames;
         if hidden {
             self.tick_hidden(ctx);
+        } else {
+            // A detecção acima atrasa uma chamada: a primeira `logic` depois que a
+            // janela some ainda parece "visível" e nenhum `ui` segue. Se o último
+            // `tick` agendou o repaint com atraso (FPS limitado), ninguém agendaria o
+            // próximo e `tick_hidden` nunca rodaria: o fim da faixa passava batido e a
+            // música parava até a janela voltar. Este repaint de reserva mantém a
+            // corrente; com a janela visível o `tick` agenda um bem menor e vale ele.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        crate::logger::heartbeat();
+        let _frame_slow = crate::logger::slow("ui.frame", 120);
         let ctx = ui.ctx().clone();
         self.handle_close(&ctx);
         self.ui_frames = self.ui_frames.wrapping_add(1);
@@ -656,8 +707,10 @@ impl eframe::App for VelqorApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::log_info!("encerrando janela");
         self.flush_listening();
         save_settings(&self.settings);
+        crate::storage::flush_writes();
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

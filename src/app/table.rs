@@ -140,6 +140,14 @@ impl VelqorApp {
                     ui.set_width(table_w);
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (n, &idx) in filtered.iter().enumerate() {
+                        // Linhas fora da área visível só reservam espaço: não
+                        // pintam, não consultam capas e não criam interação.
+                        let clip = ui.clip_rect();
+                        let next_top = ui.cursor().top();
+                        if next_top + row_h < clip.top() || next_top > clip.bottom() {
+                            ui.allocate_space(Vec2::new(table_w, row_h));
+                            continue;
+                        }
                         let (row, resp) =
                             ui.allocate_exact_size(Vec2::new(table_w, row_h), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);

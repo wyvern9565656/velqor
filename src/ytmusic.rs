@@ -175,12 +175,14 @@ impl YtService {
                 {
                     Ok(rt) => rt,
                     Err(err) => {
+                        crate::log_error!("falha ao iniciar o runtime do YouTube: {err}");
                         let _ = events.send(YtEvent::Error(crate::tr_fmt!(
                             "Falha ao iniciar o serviço do YouTube: {err}", "Failed to start the YouTube service: {err}", "Error al iniciar el servicio de YouTube: {err}"
                         )));
                         return;
                     }
                 };
+                crate::log_info!("serviço do YouTube iniciado");
                 rt.block_on(async move {
                     cleanup_partials();
                     let storage = data_dir().join("rustypipe");
@@ -192,6 +194,7 @@ impl YtService {
                         .build() {
                         Ok(rp) => rp,
                         Err(err) => {
+                            crate::log_error!("falha ao iniciar o YouTube Music: {err}");
                             let _ = events.send(YtEvent::Error(crate::tr_fmt!(
                                 "Falha ao iniciar o YouTube Music: {err}", "Failed to start YouTube Music: {err}", "Error al iniciar YouTube Music: {err}"
                             )));
@@ -896,9 +899,8 @@ pub fn remember_duration(video_id: &str, secs: f64) {
     }
     map.insert(video_id.to_string(), secs);
     let dir = data_dir();
-    let _ = std::fs::create_dir_all(&dir);
     if let Ok(text) = serde_json::to_string(&*map) {
-        let _ = std::fs::write(dir.join("durations.json"), text);
+        crate::storage::write_text_async(&dir.join("durations.json"), text);
     }
 }
 

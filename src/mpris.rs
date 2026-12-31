@@ -59,7 +59,10 @@ impl Mpris {
                     .build()
                 {
                     Ok(rt) => rt,
-                    Err(_) => return,
+                    Err(err) => {
+                        crate::log_warn!("MPRIS sem runtime: {err}");
+                        return;
+                    }
                 };
                 rt.block_on(async move {
                     let local = tokio::task::LocalSet::new();
@@ -78,7 +81,10 @@ impl Mpris {
                                 .await
                             {
                                 Ok(player) => player,
-                                Err(_) => return,
+                                Err(err) => {
+                                    crate::log_warn!("MPRIS indisponível: {err}");
+                                    return;
+                                }
                             };
 
                             let tx = action_tx.clone();

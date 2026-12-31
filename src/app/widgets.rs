@@ -28,7 +28,15 @@ pub(crate) fn paint_track_list(
     let p = ui.painter().clone();
     let mut clicked = None;
     let mut ctx = None;
-    for (i, track) in tracks.iter().enumerate() {
+    // Só as linhas dentro do recorte visível são desenhadas e recebem
+    // interação; listas grandes (milhares de faixas) custavam o mesmo que a
+    // tela inteira a cada quadro.
+    let clip = ui.clip_rect();
+    let first = ((clip.top() - area.top()) / ROW).floor() as isize - 1;
+    let last = ((clip.bottom() - area.top()) / ROW).ceil() as isize + 1;
+    let first = first.max(0) as usize;
+    let last = (last.max(0) as usize).min(tracks.len());
+    for (i, track) in tracks.iter().enumerate().take(last).skip(first) {
         let row = Rect::from_min_size(Pos2::new(area.left(), area.top() + i as f32 * ROW), Vec2::new(width, ROW));
         if row.intersects(ui.clip_rect()) && !covers.contains_key(&track.id) { requests.push(track.clone()); }
         let resp = ui.interact(row, ui.scope_id().with((salt, i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);

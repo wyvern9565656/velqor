@@ -15,10 +15,12 @@ impl VelqorApp {
             .ok()
             .map(|p| p.with_file_name("velqor-login"));
         let Some(helper) = helper else {
+            log_warn!("não consegui localizar o executável atual para abrir o login");
             self.yt_error = Some(tr("Não foi possível localizar o login do Google.").into());
             return;
         };
         if !helper.exists() {
+            log_warn!("componente de login ausente em {}", helper.display());
             self.yt_error = Some(crate::tr_fmt!(
                 "Componente de login não encontrado: {}", "Sign-in component not found: {}", "Componente de inicio de sesión no encontrado: {}",
                 helper.display()
@@ -38,6 +40,7 @@ impl VelqorApp {
         self.cookie_auto_msg = Some(tr("Abrindo janela de login do Google…").into());
         self.yt_error = None;
         self.set_status(tr("Abrindo login do Google…"));
+        log_info!("abrindo login do Google ({})", helper.display());
         std::thread::spawn(move || {
             let result = (|| -> Result<String, String> {
                 let mut child = std::process::Command::new(&helper)
@@ -101,9 +104,14 @@ impl VelqorApp {
         while let Some(event) = self.yt.try_recv() {
             events.push(event);
         }
+        if events.len() > 64 {
+            log_debug!("drenando {} eventos do YouTube neste quadro", events.len());
+        }
         for event in events {
+            crate::logger::heartbeat();
             match event {
                 YtEvent::AuthStatus(ok) => {
+                    log_info!("conta do YouTube Music: {}", if ok { "conectada" } else { "sem sessão" });
                     self.yt_connected = Some(ok);
                     if ok && self.page != Page::Local {
                         self.load_page(self.page);
@@ -141,6 +149,7 @@ impl VelqorApp {
                     }
                 }
                 YtEvent::AuthResult(Ok(())) => {
+                    log_info!("login do YouTube Music concluído");
                     self.yt_connected = Some(true);
                     self.connect_open = false;
                     self.cookie_input.clear();
@@ -152,6 +161,7 @@ impl VelqorApp {
                     }
                 }
                 YtEvent::AuthResult(Err(err)) => {
+                    log_warn!("falha ao conectar no YouTube Music: {err}");
                     self.yt_connected = Some(false);
                     self.yt_error = Some(err);
                     self.yt_loading = false;
@@ -189,6 +199,7 @@ impl VelqorApp {
                             self.artist_view = LoadState::Ready(view);
                         }
                         Err(err) => {
+                            log_warn!("falha ao carregar artista: {err}");
                             self.yt_error = Some(err.clone());
                             self.artist_view = LoadState::Failed(err);
                         }
@@ -204,6 +215,7 @@ impl VelqorApp {
                             self.album_view = LoadState::Ready(view);
                         }
                         Err(err) => {
+                            log_warn!("falha ao carregar álbum: {err}");
                             self.yt_error = Some(err.clone());
                             self.album_view = LoadState::Failed(err);
                         }
@@ -219,6 +231,7 @@ impl VelqorApp {
                             self.playlist_view = LoadState::Ready(view);
                         }
                         Err(err) => {
+                            log_warn!("falha ao carregar playlist: {err}");
                             self.yt_error = Some(err.clone());
                             self.playlist_view = LoadState::Failed(err);
                         }
@@ -390,6 +403,7 @@ impl VelqorApp {
                         self.stream_pending = None;
                     }
                     if self.current().map(|t| t.id.as_str()) == Some(id.as_str()) {
+                        log_info!("parcial de '{}' disponível; iniciando reprodução", id);
                         self.loaded_track = Some(id.clone());
                         let started = if let Some(audio) = &mut self.audio {
                             if audio.load_stream(&part, &final_path) {
@@ -411,6 +425,7 @@ impl VelqorApp {
                             self.streaming_track = Some(id);
                             self.set_status(tr("Reproduzindo do YouTube"));
                         } else {
+                            log_warn!("não consegui iniciar o parcial de '{}'", id);
                             self.streaming_track = None;
                             self.loaded_track = None;
                             let err = tr("Não consegui iniciar o áudio do YouTube").to_string();
@@ -433,25 +448,48 @@ impl VelqorApp {
                             self.set_status(err);
                         }
                         Ok(()) => {
+                            log_info!("stream de '{}' pronto em {}", id, path.display());
                             self.cache_on_ready(&id, &path);
                             // Áudio completo: o tempo real vem do arquivo, não do
                             // palpite de 3 minutos.
                             if let Some(d) = crate::library::probe_duration(&path) {
                                 self.set_track_duration(&id, d);
                             }
-                            // Download pedido pelo menu de contexto.
-                            if let Some((track, dest)) = self.pending_download.clone() {
-                                if track.id == id {
-                                    self.pending_download = None;
-                                    let saved = std::fs::copy(&path, &dest).is_ok();
-                                    self.set_status(if saved {
-                                        crate::tr_fmt!("Baixado em {}", "Downloaded to {}", "Descargado en {}", dest.display())
-                                    } else {
-                                        tr("Falha ao salvar o download").into()
+                            // Download pedido pelo menu de contexto: cópia fora
+                            // da thread da interface, como no menu de contexto.
+                            let pending_match = self
+                                .pending_download
+                                .as_ref()
+                                .map(|(track, _)| track.id == id)
+                                .unwrap_or(false);
+                            if pending_match {
+                                if let Some((_, dest)) = self.pending_download.take() {
+                                    let (tx, rx) = std::sync::mpsc::channel();
+                                    self.copy_rx = Some(rx);
+                                    self.copy_reload = true;
+                                    self.set_status(tr("Copiando faixa…"));
+                                    let source = path.clone();
+                                    std::thread::spawn(move || {
+                                        let started = std::time::Instant::now();
+                                        let result = match std::fs::copy(&source, &dest) {
+                                            Ok(_) => Ok(crate::tr_fmt!(
+                                                "Baixado em {}", "Downloaded to {}", "Descargado en {}",
+                                                dest.display()
+                                            )),
+                                            Err(err) => Err(crate::tr_fmt!(
+                                                "Falha ao salvar o download: {err}",
+                                                "Failed to save the download: {err}",
+                                                "Error al guardar la descarga: {err}"
+                                            )),
+                                        };
+                                        crate::log_info!(
+                                            "cópia do download de '{}' terminou em {} ms (ok: {})",
+                                            source.display(),
+                                            started.elapsed().as_millis(),
+                                            result.is_ok()
+                                        );
+                                        let _ = tx.send(result);
                                     });
-                                    if saved {
-                                        self.reload_library();
-                                    }
                                 }
                             }
                             if self.streaming_track.as_deref() == Some(id.as_str()) {
@@ -471,6 +509,7 @@ impl VelqorApp {
                             }
                         }
                         Err(err) => {
+                            log_warn!("falha no stream de '{}': {err}", id);
                             if self
                                 .pending_download
                                 .as_ref()
@@ -503,14 +542,10 @@ impl VelqorApp {
                     }
                 }
                 YtEvent::CoverReady { id, bytes } => {
-                    let tx = self.cover_tx.clone();
-                    std::thread::spawn(move || {
-                        mpris::cache_art(&id, &bytes);
-                        let bitmap = cover::process_cover(&bytes, !id.starts_with("art-"));
-                        let _ = tx.send((id, bitmap));
-                    });
+                    let _ = self.cover_jobs.send(CoverJob::Bytes { id, bytes });
                 }
                 YtEvent::CoverFailed { id, .. } => {
+                    log_debug!("capa '{}' falhou (tentativa {})", id, self.cover_retries.get(&id).map(|n| n + 1).unwrap_or(1));
                     self.cover_pending.remove(&id);
                     let attempts = self.cover_retries.get(&id).copied().unwrap_or(1);
                     if attempts >= 6 {
@@ -527,6 +562,7 @@ impl VelqorApp {
                     }
                 }
                 YtEvent::Error(err) => {
+                    log_warn!("erro do serviço do YouTube: {err}");
                     self.search_started = None;
                     self.yt_error = Some(err.clone());
                     self.yt_loading = false;
@@ -552,6 +588,7 @@ impl VelqorApp {
                     self.set_status(tr("Login do Google concluído"));
                 }
                 Err(err) => {
+                    log_warn!("login do Google falhou: {err}");
                     self.cookie_auto_msg = None;
                     self.yt_error = Some(err.clone());
                     self.set_status(err);

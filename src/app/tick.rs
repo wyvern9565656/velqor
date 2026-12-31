@@ -22,9 +22,18 @@ impl VelqorApp {
     /// continua chamando `logic`; aqui mantemos a reprodução andando, o fim de
     /// faixa sendo detectado e o MPRIS (botões da barra/Hyprland) respondendo.
     pub(super) fn tick_hidden(&mut self, ctx: &egui::Context) {
+        crate::logger::heartbeat();
+        let _tick_slow = crate::logger::slow("logic.tick_hidden", 120);
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
-        self.poll_yt(ctx);
-        self.poll_library();
+        {
+            let _slow = crate::logger::slow("tick_hidden.poll_yt", 60);
+            self.poll_yt(ctx);
+        }
+        self.poll_background_tasks();
+        {
+            let _slow = crate::logger::slow("tick_hidden.poll_library", 60);
+            self.poll_library();
+        }
         self.poll_tray(ctx);
 
         if self.playback.playing && !self.tracks.is_empty() {
@@ -51,14 +60,26 @@ impl VelqorApp {
     }
 
     pub(super) fn tick(&mut self, ctx: &egui::Context) {
+        crate::logger::heartbeat();
+        let _tick_slow = crate::logger::slow("logic.tick", 80);
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
         self.spec_time += dt;
-        self.poll_yt(ctx);
-        self.poll_library();
+        {
+            let _slow = crate::logger::slow("tick.poll_yt", 40);
+            self.poll_yt(ctx);
+        }
+        self.poll_background_tasks();
+        {
+            let _slow = crate::logger::slow("tick.poll_library", 40);
+            self.poll_library();
+        }
         self.request_missing_durations();
         self.poll_tray(ctx);
         self.poll_startup(ctx);
-        self.sync_dock();
+        {
+            let _slow = crate::logger::slow("tick.sync_dock", 40);
+            self.sync_dock();
+        }
         // Pastas da biblioteca mudaram: relê a lista sozinho.
         if self
             .library_watcher
@@ -222,7 +243,10 @@ impl VelqorApp {
             }
         }
 
-        self.sync_mpris();
+        {
+            let _slow = crate::logger::slow("tick.sync_mpris", 40);
+            self.sync_mpris();
+        }
 
         let busy = self.yt_loading || self.stream_pending.is_some();
         if !visible {

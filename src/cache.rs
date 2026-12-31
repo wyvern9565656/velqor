@@ -49,7 +49,7 @@ pub fn load_index() -> CacheIndex {
 }
 
 fn save_index(index: &CacheIndex) {
-    crate::storage::write_json(&index_path(), index);
+    crate::storage::write_json_async(&index_path(), index);
 }
 
 fn now_secs() -> u64 {

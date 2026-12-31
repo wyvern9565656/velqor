@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ANALYZER_CAPACITY: usize = 8192;
 const FFT_SIZE: usize = 4096;
@@ -140,19 +140,39 @@ struct GrowingFile {
     file: File,
     final_path: PathBuf,
     failed_path: PathBuf,
+    /// Início da espera atual por dados (para não travar a thread de áudio
+    /// para sempre se o download parar de responder).
+    stalled: Option<Instant>,
 }
+
+/// Sem dados novos e sem download terminando, a leitura fica esperando. Um
+/// download pode ficar sem responder por muito tempo (rede caiu, servidor
+/// sumiu); depois deste limite a leitura desiste em vez de prender a thread
+/// de áudio e qualquer seek pendente da interface.
+const STREAM_STALL_LIMIT: Duration = Duration::from_secs(20);
 
 impl Read for GrowingFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let read = self.file.read(buf)?;
             if read > 0 {
+                self.stalled = None;
                 return Ok(read);
             }
             if self.final_path.exists() || self.failed_path.exists() {
+                self.stalled = None;
                 return Ok(0);
             }
-            std::thread::sleep(Duration::from_millis(40));
+            let since = *self.stalled.get_or_insert_with(Instant::now);
+            if since.elapsed() >= STREAM_STALL_LIMIT {
+                crate::log_warn!(
+                    "stream sem dados há {} s; encerrando a leitura de {}",
+                    since.elapsed().as_secs(),
+                    self.final_path.display()
+                );
+                return Ok(0);
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }
@@ -250,7 +270,10 @@ impl SpectrumAnalyzer {
 pub struct AudioPlayer {
     _stream: OutputStream,
     handle: rodio::OutputStreamHandle,
-    sink: Sink,
+    /// Em `Arc` para o seek rodar numa thread própria: `Sink::try_seek` bloqueia
+    /// esperando a thread de áudio responder, e se ela estiver presa (download
+    /// parado, dispositivo sumiu) a interface inteira congelava junto.
+    sink: Arc<Sink>,
     analyzer: Arc<Mutex<Analyzer>>,
     /// FFT do visualizador, com os buffers reaproveitados entre frames.
     spec: SpectrumAnalyzer,
@@ -266,8 +289,22 @@ pub struct AudioPlayer {
 
 impl AudioPlayer {
     pub fn new() -> Option<Self> {
-        let (stream, handle) = OutputStream::try_default().ok()?;
-        let sink = Sink::try_new(&handle).ok()?;
+        let started = Instant::now();
+        let (stream, handle) = match OutputStream::try_default() {
+            Ok(pair) => pair,
+            Err(err) => {
+                crate::log_warn!("sem saída de áudio ({err})");
+                return None;
+            }
+        };
+        let sink = Arc::new(match Sink::try_new(&handle) {
+            Ok(sink) => sink,
+            Err(err) => {
+                crate::log_warn!("não consegui criar o sink de áudio ({err})");
+                return None;
+            }
+        });
+        crate::log_info!("saída de áudio aberta em {} ms", started.elapsed().as_millis());
         Some(Self {
             _stream: stream,
             handle,
@@ -294,7 +331,7 @@ impl AudioPlayer {
         if let Ok(sink) = Sink::try_new(&self.handle) {
             sink.pause();
             sink.set_speed(self.speed.get());
-            self.sink = sink;
+            self.sink = Arc::new(sink);
         }
         if let Ok(mut analyzer) = self.analyzer.lock() {
             analyzer.clear();
@@ -316,8 +353,9 @@ impl AudioPlayer {
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
             sink.set_speed(self.speed.get());
-            self.sink = sink;
+            self.sink = Arc::new(sink);
         } else {
+            crate::log_warn!("não consegui recriar o sink ao carregar {}", path.display());
             return false;
         }
         if let Ok(mut analyzer) = self.analyzer.lock() {
@@ -325,11 +363,17 @@ impl AudioPlayer {
         }
         let file = match File::open(path) {
             Ok(f) => f,
-            Err(_) => return false,
+            Err(err) => {
+                crate::log_warn!("não consegui abrir {}: {err}", path.display());
+                return false;
+            }
         };
         let source = match rodio::Decoder::new(BufReader::new(file)) {
             Ok(s) => s,
-            Err(_) => return false,
+            Err(err) => {
+                crate::log_warn!("decoder recusou {}: {err}", path.display());
+                return false;
+            }
         };
         self.decoded_duration = rodio::Source::total_duration(&source)
             .map(|d| d.as_secs_f64())
@@ -353,8 +397,9 @@ impl AudioPlayer {
         self.sink.stop();
         if let Ok(sink) = Sink::try_new(&self.handle) {
             sink.set_speed(self.speed.get());
-            self.sink = sink;
+            self.sink = Arc::new(sink);
         } else {
+            crate::log_warn!("não consegui recriar o sink ao transmir {}", part.display());
             return false;
         }
         if let Ok(mut analyzer) = self.analyzer.lock() {
@@ -362,17 +407,24 @@ impl AudioPlayer {
         }
         let file = match File::open(part) {
             Ok(f) => f,
-            Err(_) => return false,
+            Err(err) => {
+                crate::log_warn!("não consegui abrir o parcial {}: {err}", part.display());
+                return false;
+            }
         };
         let failed_path = part.with_extension("failed");
         let growing = GrowingFile {
             file,
             final_path: final_path.to_path_buf(),
             failed_path,
+            stalled: None,
         };
         let source = match rodio::Decoder::new(BufReader::new(growing)) {
             Ok(s) => s,
-            Err(_) => return false,
+            Err(err) => {
+                crate::log_warn!("decoder recusou o parcial {}: {err}", part.display());
+                return false;
+            }
         };
         let source = source.convert_samples::<f32>();
         let source = EqSource::new(source, Arc::clone(&self.eq));
@@ -414,9 +466,24 @@ impl AudioPlayer {
             return false;
         }
         // O sink recebe o tempo em relógio real e multiplica pela velocidade.
-        self.sink
-            .try_seek(Duration::from_secs_f64(secs.max(0.0) / self.speed.get() as f64))
-            .is_ok()
+        let pos = Duration::from_secs_f64(secs.max(0.0) / self.speed.get() as f64);
+        let sink = Arc::clone(&self.sink);
+        let _ = std::thread::Builder::new()
+            .name("velqor-seek".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let result = sink.try_seek(pos);
+                let ms = started.elapsed().as_millis();
+                match result {
+                    Ok(()) => {
+                        if ms >= 200 {
+                            crate::log_warn!("seek levou {} ms (posição {:.1}s)", ms, secs);
+                        }
+                    }
+                    Err(err) => crate::log_warn!("seek falhou em {:.1}s: {err}", secs),
+                }
+            });
+        true
     }
 
     pub fn volume(&self, v: f32) {

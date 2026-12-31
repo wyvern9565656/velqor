@@ -4,6 +4,9 @@ use crate::model::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 pub fn config_dir() -> PathBuf {
     let mut p = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -37,24 +40,118 @@ fn rotate_backups(path: &Path) {
 
 /// Grava o JSON de forma atômica: escreve num arquivo temporário ao lado e
 /// renomeia por cima. Uma queda no meio da escrita não deixa o original pela
-/// metade, e o erro, quando acontece, vai para o stderr em vez de sumir.
+/// metade, e o erro, quando acontece, vai para o log em vez de sumir.
 pub(crate) fn write_json<T: serde::Serialize>(path: &Path, value: &T) {
     let json = match serde_json::to_string_pretty(value) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("velqor: não consegui serializar {}: {e}", path.display());
+            crate::log_error!("não consegui serializar {}: {e}", path.display());
             return;
         }
     };
+    write_text(path, &json);
+}
+
+fn write_text(path: &Path, json: &str) {
+    let _slow = crate::logger::slow("storage.write", 150);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
     rotate_backups(path);
     let tmp = path.with_extension("json.tmp");
     if let Err(e) = fs::write(&tmp, json) {
-        eprintln!("velqor: falha ao gravar {}: {e}", path.display());
+        crate::log_error!("falha ao gravar {}: {e}", path.display());
         return;
     }
     if let Err(e) = fs::rename(&tmp, path) {
-        eprintln!("velqor: falha ao gravar {}: {e}", path.display());
+        crate::log_error!("falha ao gravar {}: {e}", path.display());
         let _ = fs::remove_file(&tmp);
+    }
+}
+
+/// Gravações em segundo plano: a serialização e a fila ficam com quem chamou,
+/// mas a rotação de backups e a escrita em disco saem da thread da interface.
+/// Rajadas no mesmo caminho são agrupadas e só a última versão é gravada.
+enum WriteMsg {
+    Json(PathBuf, String),
+    Flush(Sender<()>),
+}
+
+static WRITER: OnceLock<Sender<WriteMsg>> = OnceLock::new();
+
+fn writer() -> &'static Sender<WriteMsg> {
+    WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<WriteMsg>();
+        let _ = std::thread::Builder::new()
+            .name("velqor-storage".into())
+            .spawn(move || run_writer(rx));
+        tx
+    })
+}
+
+fn run_writer(rx: Receiver<WriteMsg>) {
+    loop {
+        let Ok(first) = rx.recv() else {
+            break;
+        };
+        let mut batch: Vec<(PathBuf, String)> = Vec::new();
+        let mut flushes: Vec<Sender<()>> = Vec::new();
+        match first {
+            WriteMsg::Json(path, json) => batch.push((path, json)),
+            WriteMsg::Flush(done) => {
+                let _ = done.send(());
+                continue;
+            }
+        }
+        // Uma pausa curta junta as gravações de um mesmo evento (várias
+        // durações chegando juntas, por exemplo) antes de tocar no disco.
+        std::thread::sleep(Duration::from_millis(15));
+        loop {
+            match rx.try_recv() {
+                Ok(WriteMsg::Json(path, json)) => batch.push((path, json)),
+                Ok(WriteMsg::Flush(done)) => {
+                    flushes.push(done);
+                    break;
+                }
+                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        let mut latest: std::collections::HashMap<PathBuf, String> = std::collections::HashMap::new();
+        for (path, json) in batch {
+            latest.insert(path, json);
+        }
+        for (path, json) in latest {
+            write_text(&path, &json);
+        }
+        for done in flushes {
+            let _ = done.send(());
+        }
+    }
+}
+
+pub(crate) fn write_json_async<T: serde::Serialize>(path: &Path, value: &T) {
+    match serde_json::to_string_pretty(value) {
+        Ok(json) => write_text_async(path, json),
+        Err(e) => crate::log_error!("não consegui serializar {}: {e}", path.display()),
+    }
+}
+
+pub(crate) fn write_text_async(path: &Path, text: String) {
+    if writer().send(WriteMsg::Json(path.to_path_buf(), text)).is_err() {
+        crate::log_error!("gravador de fundo indisponível; descartando {}", path.display());
+    }
+}
+
+/// Espera as gravações pendentes terminarem (usado ao sair).
+pub(crate) fn flush_writes() {
+    let Some(tx) = WRITER.get() else {
+        return;
+    };
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    if tx.send(WriteMsg::Flush(done_tx)).is_ok()
+        && done_rx.recv_timeout(Duration::from_secs(5)).is_err()
+    {
+        crate::log_warn!("tempo esgotado esperando as gravações pendentes");
     }
 }
 
@@ -72,8 +169,8 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T
         match serde_json::from_str::<T>(&text) {
             Ok(v) => return Some(v),
             Err(e) => {
-                eprintln!(
-                    "velqor: {} corrompido ({e}); guardando cópia em {}",
+                crate::log_warn!(
+                    "{} corrompido ({e}); guardando cópia em {}",
                     path.display(),
                     path.with_extension("json.corrupt").display()
                 );
@@ -84,7 +181,7 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T
     for n in 1..=BACKUPS {
         let bak = backup_path(path, n);
         if let Some(value) = read_json_at(&bak) {
-            eprintln!("velqor: {} recuperado de {}", path.display(), bak.display());
+            crate::log_warn!("{} recuperado de {}", path.display(), bak.display());
             return Some(value);
         }
     }
@@ -138,7 +235,7 @@ fn canonicalize_ids(tracks: &mut Vec<Track>) {
 }
 
 pub fn save_history(tracks: &[Track]) {
-    write_json(&config_dir().join("history.json"), &tracks);
+    write_json_async(&config_dir().join("history.json"), &tracks);
 }
 
 /// Curtidas do YouTube Music guardadas da última sincronização, para a página
@@ -148,7 +245,7 @@ pub fn load_liked_tracks() -> Vec<Track> {
 }
 
 pub fn save_liked_tracks(tracks: &[Track]) {
-    write_json(&config_dir().join("liked.json"), &tracks);
+    write_json_async(&config_dir().join("liked.json"), &tracks);
 }
 
 pub fn load_playlists() -> Vec<UserPlaylist> {
@@ -166,7 +263,7 @@ pub fn load_playlists() -> Vec<UserPlaylist> {
 }
 
 pub fn save_playlists(playlists: &[UserPlaylist]) {
-    write_json(&config_dir().join("playlists.json"), &playlists);
+    write_json_async(&config_dir().join("playlists.json"), &playlists);
 }
 
 #[cfg(test)]

@@ -1,175 +1,177 @@
 # Velqor
 
-Player de música para desktop Linux, feito em Rust com `eframe`/`egui`. Junta a sua **biblioteca local** e o **YouTube Music** na mesma interface, com equalizador, visualizador de espectro, letras, playlists, estatísticas de escuta e integração com o desktop (MPRIS e Discord).
+A desktop music player for Linux, written in Rust with `eframe`/`egui`. It brings your **local library** and **YouTube Music** together in one interface, with an equalizer, spectrum visualizer, lyrics, playlists, listening statistics, and desktop integration (MPRIS and Discord).
 
-> O Velqor é um projeto independente, sem vínculo com o YouTube ou o Google. A integração usa APIs não oficiais, que podem mudar e parar de funcionar sem aviso.
+> Velqor is an independent project, not affiliated with YouTube or Google. The integration uses unofficial APIs, which may change and stop working without notice.
 
-## Capturas de tela
+## Screenshots
 
-### Tela inicial (Início)
+### Home screen
 
-![Tela inicial](assets/screenshots/inicio.png)
+![Home screen](assets/screenshots/inicio.png)
 
-Página inicial do app: saudação, atalhos rápidos (busca, biblioteca, curtidas, playlists), faixas tocadas recentemente e a barra de reprodução fixa na parte inferior, com visualizador de espectro e controles.
+The app's home page: greeting, quick shortcuts (search, library, liked songs, playlists), recently played tracks, and the playback bar fixed at the bottom with a spectrum visualizer and controls.
 
-### Biblioteca
+### Library
 
-![Biblioteca](assets/screenshots/biblioteca.png)
+![Library](assets/screenshots/biblioteca.png)
 
-Toda a biblioteca local unificada com o YouTube Music: capa da faixa em destaque (tocando agora), metadados (formato, taxa de amostragem, fonte) e tabela de faixas com título, artista, álbum e duração.
+Your entire local library unified with YouTube Music: featured track artwork (now playing), metadata (format, sample rate, source), and a track table with title, artist, album, and duration.
 
-### Músicas curtidas
+### Liked songs
 
-![Músicas curtidas](assets/screenshots/curtidas.png)
+![Liked songs](assets/screenshots/curtidas.png)
 
-Lista de faixas curtidas (locais e do YouTube Music) com capa, título, artista, álbum e duração; a capa da playlist em mosaico e a faixa atual em destaque na barra inferior.
+Liked tracks (local and YouTube Music) with artwork, title, artist, album, and duration; the mosaic playlist cover and the current track highlighted in the bottom bar.
 
-### Aparência (ajustes)
+### Appearance (settings)
 
-![Aparência](assets/screenshots/aparencia.png)
+![Appearance](assets/screenshots/aparencia.png)
 
-Aba de aparência: cor de destaque com seletor, presets, modo vidro com opacidade, cor de fundo, pré-visualização ao vivo e papel de parede (PNG, JPG, WebP ou GIF, inclusive animado).
+Appearance tab: accent and background colors with pickers and presets, glass mode with opacity, cover-based colors, live preview, and wallpaper (PNG, JPG, WebP, or GIF, including animated ones).
 
-### Pastas da biblioteca (ajustes)
+### Library folders (settings)
 
-![Pastas da biblioteca](assets/screenshots/biblioteca-pastas.png)
+![Library folders](assets/screenshots/biblioteca-pastas.png)
 
-Aba de biblioteca: pastas monitoradas, contagem de faixas, adição por arrastar e soltar ou colando o caminho, e formatos suportados.
+Library tab: watched folders, track count, adding folders by drag and drop or by pasting a path, and supported formats.
 
-### Equalizador (ajustes)
+### Equalizer (settings)
 
-![Equalizador](assets/screenshots/equalizador.webp)
+![Equalizer](assets/screenshots/equalizador.webp)
 
-Equalizador de 10 bandas (31 Hz a 16 kHz) com presets (Plano, Graves, Rock, Pop, Voz, Eletrônico), normalização de volume e opção de minimizar ao fechar.
+10-band equalizer (31 Hz to 16 kHz) with presets (Flat, Bass, Rock, Pop, Voice, Electronic), volume normalization, and audio effects.
 
-### Áudio (ajustes)
+### Audio (settings)
 
-![Áudio](assets/screenshots/audio.webp)
+![Audio](assets/screenshots/audio.webp)
 
-Saída de áudio, volume do player, velocidade de reprodução (0,5x a 2x) e timer de sono (15/30/45/60 min).
+Audio output, player volume, playback speed (0.5x to 2x), and sleep timer (15/30/45/60 min).
 
-### Cache offline (ajustes)
+### Offline cache (settings)
 
-![Cache offline](assets/screenshots/cache.webp)
+![Offline cache](assets/screenshots/cache.webp)
 
-Cache opcional (desligado por padrão): uso atual, limite configurável (512 MB a 20 GB ou personalizado) e remoção de faixas menos ouvidas ao encher.
+Optional cache (off by default): current usage, configurable limit (512 MB to 20 GB or custom), and removal of the least-played tracks when it fills up.
 
-### Atalhos (ajustes)
+### Shortcuts (settings)
 
-![Atalhos](assets/screenshots/atalhos.webp)
+![Shortcuts](assets/screenshots/atalhos.webp)
 
-Teclas de atalho configuráveis: tocar/pausar, faixa anterior/próxima, busca, abrir/fechar ajustes.
+Keyboard shortcuts: play/pause, previous/next track, search, and open/close settings.
 
-## Sumário
+## Table of contents
 
-- [Funcionalidades](#funcionalidades)
-- [Instalação](#instalação)
-- [Compilando do código-fonte](#compilando-do-código-fonte)
-- [Como usar](#como-usar)
-- [Onde os dados ficam](#onde-os-dados-ficam)
-- [Arquitetura e módulos](#arquitetura-e-módulos)
-- [Desenvolvimento](#desenvolvimento)
-- [Licença](#licença)
+- [Features](#features)
+- [Installation](#installation)
+- [Building from source](#building-from-source)
+- [Usage](#usage)
+- [Where data is stored](#where-data-is-stored)
+- [Architecture and modules](#architecture-and-modules)
+- [Development](#development)
+- [License](#license)
 
-## Funcionalidades
+## Features
 
-### Biblioteca local
+### Local library
 
-- Formatos: MP3, FLAC, WAV, OGG, M4A, AAC e Opus.
-- Leitura de tags e capas embutidas; sem tags, usa o nome do arquivo.
-- Índice em SQLite: só arquivos novos ou modificados têm as tags relidas.
-- As pastas são observadas, e a lista se atualiza quando arquivos aparecem, somem ou mudam.
-- Pastas podem ser adicionadas arrastando-as para a janela.
+- Formats: MP3, FLAC, WAV, OGG, M4A, AAC, and Opus.
+- Reads tags and embedded artwork; when there are no tags, uses the file name.
+- SQLite index: only new or modified files have their tags read again.
+- Folders are watched, and the list updates when files appear, disappear, or change.
+- Folders can be added by dragging them onto the window.
 
 ### YouTube Music
 
-- Busca com sugestões, separada em músicas, artistas, álbuns e playlists. Os resultados da sua biblioteca aparecem junto.
-- Páginas de artista (populares, álbuns, singles, playlists e relacionados), álbum e playlist.
-- Rádio do artista.
-- Com a conta conectada: curtidas, histórico, curtir faixas, salvar álbuns e playlists e seguir artistas.
-- Comentários da faixa atual.
-- A reprodução começa enquanto o download ainda está em andamento.
-- **Baixar faixa** salva o áudio em uma pasta `Velqor` dentro da sua pasta de músicas.
+- Search with suggestions, separated into songs, artists, albums, and playlists. Results from your library appear alongside them.
+- Artist pages (popular tracks, albums, singles, playlists, and related artists), album pages, and playlist pages.
+- Artist radio.
+- With an account connected: likes, history, liking tracks, saving albums and playlists, and following artists.
+- Comments for the current track.
+- Playback starts while the download is still in progress.
+- **Download track** saves the audio to a `Velqor` folder inside your music folder.
+- Audio quality for YouTube Music: low, medium, or high.
 
-### Cache offline
+### Offline cache
 
-- Opcional e **desligado por padrão**.
-- Limite configurável: de 512 MB a 20 GB, ou um valor personalizado (mínimo de 64 MB).
-- Quando enche, pode remover as faixas usadas há mais tempo ou parar de guardar novas.
-- As faixas guardadas aparecem na página **Offline**.
+- Optional and **off by default**.
+- Configurable limit: from 512 MB to 20 GB, or a custom value (minimum 64 MB).
+- When full, it can remove the tracks least recently used or stop storing new ones.
+- Cached tracks appear on the **Offline** page.
 
-### Reprodução e áudio
+### Playback and audio
 
-- Fila com reordenação e remoção de faixas.
-- Modo aleatório e repetição (desligada, fila ou faixa).
-- Velocidade de 0,5x a 2x.
-- Equalizador de 10 bandas (31 Hz a 16 kHz), com os presets Plano, Graves, Rock, Pop, Voz e Eletrônico.
-- Normalização de volume.
-- Timer de sono de 15, 30, 45 ou 60 minutos.
-- Visualizador de espectro em tempo real, que reflete o som já equalizado.
-- O app reabre na última faixa tocada.
+- Queue with reordering and track removal.
+- Shuffle and repeat modes (off, queue, or track).
+- Speed from 0.5x to 2x.
+- 10-band equalizer (31 Hz to 16 kHz), with Flat, Bass, Rock, Pop, Voice, and Electronic presets.
+- Volume normalization.
+- Sleep timer for 15, 30, 45, or 60 minutes.
+- Real-time spectrum visualizer (bars) or waveform, reflecting the audio after equalization, with configurable style and frame rate (30/60/120 FPS or automatic), in its own settings tab.
+- Effects: bass boost, slowed, reverb, slowed + reverb, and nightcore.
+- The app reopens on the last played track.
+- A fullscreen lyrics view with a large vinyl-style cover and two styles: **Lyrics** (current line highlighted) and **Karaoke** (current line fills in as it is sung).
 
-### Letras
+### Lyrics
 
-- Faixas do YouTube: busca a letra da faixa.
-- Arquivos locais: lê um `.lrc` ou `.txt` com o mesmo nome, na mesma pasta.
-- Letras com marcação de tempo (LRC) destacam a linha atual.
+- YouTube tracks: searches for the track's lyrics.
+- Local files: reads an `.lrc` or `.txt` file with the same name in the same folder.
+- Time-stamped lyrics (LRC) highlight the current line and power karaoke mode.
 
-### Organização e estatísticas
+### Organization and statistics
 
-- Playlists próprias, sem precisar de conta, com capa em mosaico.
-- Curtidas e histórico.
-- Menu de clique direito: tocar em seguida, adicionar à fila ou a uma playlist, ir ao artista ou álbum, copiar link ou caminho e baixar.
-- Página de estatísticas com gráfico de pizza por artista, faixa ou álbum, nos últimos 7 dias, 30 dias ou desde o início. Uma reprodução conta após 30 segundos (ou metade, em faixas curtas).
+- Your own playlists, no account needed, with mosaic covers.
+- Likes and history.
+- Right-click menu: play next, add to queue or a playlist, go to artist or album, copy link or path, and download.
+- Statistics page with a pie chart by artist, track, or album, for the last 7 days, 30 days, or all time. A play counts after 30 seconds (or half the track, for short tracks).
 
-### Aparência
+### Appearance
 
-- Cor de destaque e cor de fundo, com presets e seletor de cor.
-- Modo vidro com opacidade ajustável.
-- Papel de parede em PNG, JPG, WebP ou GIF (inclusive animado), também por arrastar e soltar.
-- Cores da interface que acompanham a capa da faixa.
-- Animação de abertura (curta, completa ou desligada).
-- Estilos de painel: degradê, vidro (com cor própria), sólido, contorno e AMOLED.
-- Fonte do sistema, cor do texto, arredondamento dos cantos e escala da interface.
+- Accent and background colors, with presets and color pickers.
+- Glass mode with adjustable opacity and optional custom glass color.
+- Wallpaper in PNG, JPG, WebP, or GIF (including animated ones), also by drag and drop, with adjustable dimming.
+- UI colors that follow the current track's cover art.
+- Opening animation (short, full, or off).
+- Panel styles: gradient, glass, solid, outline, and AMOLED.
+- System font, text color, corner rounding, and interface scale.
 
-### Idiomas
+### Languages
 
-- Interface em português, inglês e espanhol.
-- Troca em **Ajustes › Idioma**, valendo na hora; na primeira execução o app segue o idioma do sistema.
-- Textos que vêm do YouTube Music mudam de idioma ao reiniciar o Velqor.
+- Interface in Portuguese, English, and Spanish.
+- Switch in **Settings › Language**, applied immediately; on first launch the app follows the system language.
+- Text coming from YouTube Music changes language after restarting Velqor.
 
-### Integração com o sistema
+### System integration
 
-- **MPRIS:** controle por teclas de mídia, `playerctl`, Waybar e outros widgets.
-- **Discord Rich Presence:** faixa, capa e tempo, quando o Discord para desktop está aberto.
-- Ao fechar: ir para a bandeja (StatusNotifierItem), minimizar ou encerrar. Na bandeja não há janela, só o player. Abrir o Velqor de novo traz a mesma instância.
-- Qualidade do áudio do YouTube Music: baixa, média ou alta.
-- Efeitos: bass boost, slowed, reverb, slowed + reverb e nightcore.
-- No GNOME, o ícone da bandeja precisa da extensão AppIndicator; no Waybar, do módulo `tray`.
+- **MPRIS:** control via media keys, `playerctl`, Waybar, and other widgets.
+- **Discord Rich Presence:** track, cover, and time, when the Discord desktop app is running; configurable in the Discord settings tab.
+- On close: go to the tray (StatusNotifierItem), minimize, or quit. In the tray there is no window, only the player. Opening Velqor again brings back the same instance.
+- In GNOME, the tray icon needs the AppIndicator extension; in Waybar, it needs the `tray` module.
+- Works while the window is hidden or on another workspace (for example, on Hyprland/Wayland): playback, track changes, and MPRIS controls continue.
 
-## Instalação
+## Installation
 
-Na [página de releases](https://github.com/wyvern9565656/velqor/releases/latest) há dois binários para Linux x86_64:
+On the [releases page](https://github.com/wyvern9565656/velqor/releases/latest) there are two binaries for Linux x86_64:
 
-- `velqor-linux-x86_64` — o player.
-- `velqor-login-linux-x86_64` — a janela de login com Google.
+- `velqor-linux-x86_64` — the player.
+- `velqor-login-linux-x86_64` — the Google login window.
 
-Baixe os dois e deixe na mesma pasta se quiser usar o login com Google; o player procura o `velqor-login` ao lado dele. Se só for ouvir música ou importar cookies do navegador, basta o `velqor`.
+Download both and keep them in the same folder if you want to use Google login; the player looks for `velqor-login` next to itself. If you only want to listen to music or import browser cookies, only `velqor` is needed.
 
 ```sh
 chmod +x velqor-linux-x86_64 velqor-login-linux-x86_64
 ./velqor-linux-x86_64
 ```
 
-> **Login com Google:** o `velqor-login` é um binário separado de propósito: usa uma WebView (webkit2gtk) para abrir a página do Google e capturar os cookies da sessão, uma dependência pesada que só é necessária nessa etapa. Manter o login fora do player mantém o `velqor` menor e sem exigir webkit2gtk para quem só ouve música ou importa cookies do navegador. Sem ele, ainda é possível importar a sessão do navegador ou colar os cookies.
+> **Google login:** `velqor-login` is a separate binary on purpose: it uses a WebView (webkit2gtk) to open the Google page and capture the session cookies, a heavy dependency that is only needed for this step. Keeping login out of the player keeps `velqor` smaller and avoids requiring webkit2gtk for users who only listen to music or import browser cookies. Without it, you can still import your browser session or paste cookies.
 
-O `ffmpeg` é usado como alternativa quando o YouTube não oferece o áudio direto, então é recomendado tê-lo instalado.
+`ffmpeg` is used as a fallback when YouTube does not offer direct audio, so having it installed is recommended.
 
-## Compilando do código-fonte
+## Building from source
 
-O Velqor é Rust puro e compila em qualquer distribuição Linux que tenha um Rust recente e as bibliotecas nativas de áudio, janela e WebView. Os nomes dos pacotes mudam de distro para distro; abaixo estão as receitas mais comuns (e qualquer derivado delas, como Manjaro, Garuda, Linux Mint, Pop!_OS etc.).
+Velqor is pure Rust and builds on any Linux distribution with a recent Rust toolchain and the native audio, window, and WebView libraries. Package names vary between distributions; below are the most common recipes (and any derivatives of them, such as Manjaro, Garuda, Linux Mint, Pop!_OS, etc.).
 
-**Arch e derivados (EndeavourOS, Manjaro, Garuda…)**
+**Arch and derivatives (EndeavourOS, Manjaro, Garuda…)**
 
 ```sh
 sudo pacman -S --needed base-devel alsa-lib libx11 wayland libxkbcommon gtk3 webkit2gtk-4.1 dbus openssl ffmpeg
@@ -182,7 +184,7 @@ sudo dnf install gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel libX11-devel
   libxkbcommon-devel gtk3-devel webkit2gtk4.1-devel dbus-devel openssl-devel fontconfig-devel ffmpeg-free
 ```
 
-O `ffmpeg-free` já vem nos repositórios do Fedora; se quiser o pacote completo, instale `ffmpeg` pelo RPM Fusion.
+`ffmpeg-free` is already available in Fedora's repositories; if you want the full package, install `ffmpeg` from RPM Fusion.
 
 **Debian / Ubuntu**
 
@@ -191,9 +193,9 @@ sudo apt install build-essential pkg-config libasound2-dev libx11-dev libwayland
   libxkbcommon-dev libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev libssl-dev ffmpeg
 ```
 
-> Nas outras distros, procure os pacotes equivalentes de desenvolvimento (`alsa-lib`, `libX11`, `wayland`, `libxkbcommon`, `gtk3`, `webkit2gtk-4.1`, `dbus`, `openssl`, `fontconfig`) e o `pkg-config`. O `wry`/`tao` são compilados junto mesmo para gerar só o `velqor`, então `gtk3` e `webkit2gtk-4.1` são necessários na compilação; em contrapartida, o binário `velqor` pronto não precisa do webkit2gtk em tempo de execução.
+> On other distributions, look for the equivalent development packages (`alsa-lib`, `libX11`, `wayland`, `libxkbcommon`, `gtk3`, `webkit2gtk-4.1`, `dbus`, `openssl`, `fontconfig`) and `pkg-config`. `wry`/`tao` are compiled even when building only `velqor`, so `gtk3` and `webkit2gtk-4.1` are needed at build time; the prebuilt `velqor` binary, however, does not require webkit2gtk at runtime.
 
-Depois:
+Then:
 
 ```sh
 git clone https://github.com/wyvern9565656/velqor.git
@@ -202,130 +204,141 @@ cargo build --release
 ./target/release/velqor
 ```
 
-A compilação gera `velqor` e `velqor-login` em `target/release/`.
+The build produces `velqor` and `velqor-login` in `target/release/`.
 
-## Como usar
+## Usage
 
-1. Abra **Ajustes** (`F3`) e adicione suas pastas de música em **Biblioteca**, ou arraste uma pasta para a janela.
-2. Para usar sua conta, escolha **Conectar YouTube Music**. Há três formas:
-   - **Conectar com Google**, em uma janela própria;
-   - **Importar do navegador** (Brave, Chrome, Chromium ou Firefox);
-   - colar os cookies ou um `cookies.txt`.
-3. Digite na busca e pressione `Enter` para pesquisar no YouTube Music.
+1. Open **Settings** (`F3`) and add your music folders under **Library**, or drag a folder onto the window.
+2. To use your account, choose **Connect YouTube Music**. There are three ways:
+   - **Connect with Google**, in its own window;
+   - **Import from browser** (Brave, Chrome, Chromium, or Firefox);
+   - paste cookies or a `cookies.txt` file.
+3. Type in the search bar and press `Enter` to search YouTube Music.
 
-> Cookies dão acesso à sua conta. Nunca os compartilhe nem os envie junto de um relato de erro.
+> Cookies grant access to your account. Never share them or include them in a bug report.
 
-### Atalhos
+### Shortcuts
 
-| Ação | Tecla |
+| Action | Key |
 |---|---|
-| Tocar / pausar | `Espaço` |
-| Faixa anterior | `←` |
-| Próxima faixa | `→` |
-| Buscar | `Ctrl` + `F` |
-| Abrir ajustes | `F3` |
-| Fechar ajustes | `Esc` |
+| Play / pause | `Space` |
+| Previous track | `←` |
+| Next track | `→` |
+| Search | `Ctrl` + `F` |
+| Open settings | `F3` |
+| Close settings | `Esc` |
 
-## Onde os dados ficam
+## Where data is stored
 
-Caminhos padrão no Linux:
+Default paths on Linux:
 
-| Local | Conteúdo |
+| Location | Contents |
 |---|---|
-| `~/.config/velqor/` | Ajustes, playlists, histórico, curtidas, estatísticas, índice da biblioteca (`library.db`) e índice do cache |
-| `~/.local/share/velqor/` | Áudio em cache, capas e dados da sessão do YouTube |
+| `~/.config/velqor/` | Settings, playlists, history, likes, statistics, library index (`library.db`), cache index, and the log (`velqor.log`) |
+| `~/.local/share/velqor/` | Cached audio, cover art, and YouTube session data |
 
-Os arquivos JSON são gravados de forma atômica e têm até três backups (`.bak1` a `.bak3`). Se um deles corromper, o app guarda uma cópia `.corrupt` e tenta recuperar pelo backup.
+JSON files are written atomically and keep up to three backups (`.bak1` to `.bak3`). If one is corrupted, the app keeps a `.corrupt` copy and tries to recover from a backup.
 
-## Arquitetura e módulos
+### Logs and troubleshooting
 
-A interface (`app`) guarda o estado geral e conversa com serviços separados: o áudio, o YouTube Music (comandos e eventos assíncronos), o Discord (thread própria) e o MPRIS.
+The log is written to `~/.config/velqor/velqor.log` (rotated to `velqor.log.1` when it reaches 2 MB) and records startup timings, playback and streaming events, errors, panics with a backtrace, and UI stalls: if the interface thread stops responding for more than 1 s, the watchdog writes a warning with how long it was stuck and another line when it recovers. Slow blocks (storage writes, track list drawing, statistics aggregation, etc.) also log their duration.
+
+The default level is `info`. Set `VELQOR_LOG=debug` for more detail (cover retries, event batches) or `VELQOR_LOG=warn` / `VELQOR_LOG=error` to reduce noise.
+
+## Architecture and modules
+
+The interface (`app`) holds the general state and talks to separate services: audio, YouTube Music (asynchronous commands and events), Discord (its own thread), the tray, and MPRIS.
 
 ```
-arquivo ou stream → decodificador → equalizador (dsp) → analisador de espectro → saída
+file or stream → decoder → equalizer (dsp) → spectrum analyzer → output
 ```
 
-### Entrada e interface
+### Entry point and interface
 
-| Módulo | Responsabilidade |
+| Module | Responsibility |
 |---|---|
-| `main.rs` | Ponto de entrada, janela e opções de linha de comando |
-| `app.rs` | Estado central (`VelqorApp`), `new`, tema e laço do `eframe` |
-| `app/player.rs` | Tocar/pausar, próxima/anterior, seek, volume e carregamento de áudio |
-| `app/library_ctl.rs` | Biblioteca local, histórico, curtidas e abrir/fechar ajustes |
-| `app/yt_events.rs` | Eventos do YouTube Music e login do Google |
-| `app/navigation.rs` | Troca de páginas e abertura de artista, álbum e playlist |
-| `app/covers.rs` | Capas e imagens (pedido, decodificação, texturas) |
-| `app/integrations.rs` | MPRIS e Discord Rich Presence |
-| `app/tick.rs` | Laço por frame |
-| `app/visuals.rs` | Splash, cores dos painéis e papel de parede |
-| `app/header.rs` | Cabeçalho, barra de busca e sugestões |
-| `app/panels.rs` | Barra lateral, introdução da página, "tocando agora" e rodapé |
-| `app/home.rs` · `search_page.rs` · `browse.rs` · `table.rs` | Páginas: início, busca, artista/álbum/playlist e tabela de faixas |
-| `app/dock.rs` · `transport.rs` | Fila/letras e barra de reprodução |
-| `app/connect.rs` | Tela de conexão com o YouTube Music |
-| `app/settings_window.rs` · `appearance.rs` · `language_tab.rs` | Janela de ajustes e abas Aparência e Idioma |
-| `app/types.rs` | Páginas, abas e tipos da interface |
-| `app/widgets.rs` | Lista de faixas e formatação de tempo e números |
-| `app/helpers.rs` | Saudação, faixas recentes e letras locais |
-| `app/settings.rs` | Aba de atalhos |
-| `app/wallpaper.rs` | Carregamento e animação do papel de parede |
-| `app/mpris_impl.rs` | Liga os comandos MPRIS às ações do player |
-| `ui.rs` | Tema, cores, fontes e componentes de desenho |
-| `paint.rs` | Capas, cartões, títulos de seção e esqueleto de carregamento da busca |
-| `context.rs` | Menu de clique direito e download de faixas |
-| `splash.rs` | Animação de abertura |
-| `i18n.rs` | Traduções da interface (pt/en/es) e detecção do idioma do sistema |
-| `i18n_table.rs` | Tabela de frases traduzidas usada por `tr()` |
+| `main.rs` | Entry point, window, and command-line options |
+| `app.rs` | Central state (`VelqorApp`), `new`, theme, and the `eframe` loop (`logic`/`ui`) |
+| `app/player.rs` | Play/pause, next/previous, seek, volume, and audio loading |
+| `app/library_ctl.rs` | Local library, history, likes, and open/close settings |
+| `app/yt_events.rs` | YouTube Music events and Google login |
+| `app/navigation.rs` | Page switching and opening artists, albums, and playlists |
+| `app/covers.rs` | Artwork and images (requests, decoding, textures) |
+| `app/integrations.rs` | MPRIS and Discord Rich Presence |
+| `app/lifecycle.rs` | Window lifecycle, tray, and background loading |
+| `app/tick.rs` | Per-frame loop and hidden-window loop |
+| `app/visuals.rs` | Splash, panel colors, and wallpaper |
+| `app/viz.rs` | Audio visualizer and the Visualizer/Discord settings tabs |
+| `app/immersive.rs` | Fullscreen lyrics and karaoke view |
+| `app/header.rs` | Header, search bar, and suggestions |
+| `app/panels.rs` | Sidebar, page introduction, "now playing", and footer |
+| `app/home.rs` · `search_page.rs` · `browse.rs` · `table.rs` | Pages: home, search, artist/album/playlist, and track table |
+| `app/dock.rs` · `transport.rs` | Queue/lyrics/comments and playback bar |
+| `app/connect.rs` | YouTube Music connection screen |
+| `app/settings_window.rs` · `appearance.rs` · `personalize.rs` · `language_tab.rs` | Settings window and the Appearance, Personalize, and Language tabs |
+| `app/types.rs` | Pages, tabs, and interface types |
+| `app/widgets.rs` | Track list and time/number formatting |
+| `app/helpers.rs` | Greeting, recent tracks, and local lyrics |
+| `app/settings.rs` | Shortcuts tab |
+| `app/wallpaper.rs` | Wallpaper loading and animation |
+| `app/mpris_impl.rs` | Connects MPRIS commands to player actions |
+| `ui.rs` | Theme, colors, fonts, and drawing components |
+| `paint.rs` | Artwork, cards, section titles, and search loading skeleton |
+| `context.rs` | Right-click menu and track download |
+| `splash.rs` | Opening animation |
+| `i18n.rs` | Interface translations (pt/en/es) and system language detection |
+| `i18n_table.rs` | Translation table used by `tr()` |
 
-### Reprodução e áudio
+### Playback and audio
 
-| Módulo | Responsabilidade |
+| Module | Responsibility |
 |---|---|
-| `playback.rs` | Faixa atual, play/pause e posição, separados da interface |
-| `audio.rs` | Player (`rodio`), leitura de arquivo em download e FFT |
-| `dsp.rs` | Filtros do equalizador e normalização |
-| `eq.rs` | Tela do equalizador |
+| `playback.rs` | Current track, play/pause, and position, separated from the interface |
+| `audio.rs` | Player (`rodio`), reading a file during download, and FFT |
+| `dsp.rs` | Equalizer filters and normalization |
+| `eq.rs` | Equalizer screen and audio effects |
 
-### Biblioteca e dados
+### Library and data
 
-| Módulo | Responsabilidade |
+| Module | Responsibility |
 |---|---|
-| `model.rs` | Estruturas principais: faixa, ajustes, álbum, artista, playlist |
-| `library.rs` | Varredura de pastas, tags e capas |
-| `index.rs` | Índice SQLite incremental |
-| `watch.rs` | Observação das pastas |
-| `storage.rs` | Leitura e gravação dos JSON, com backups |
-| `playlists.rs` | Playlists do usuário e edição da fila |
-| `stats.rs` | Registro de escuta e página de estatísticas |
-| `cache.rs` | Cache de áudio offline e sua tela de ajustes |
-| `cover.rs` | Processamento de capas e cor dominante |
-| `lyrics.rs` | Leitura de letras simples e LRC |
+| `model.rs` | Main structures: track, settings, album, artist, playlist |
+| `library.rs` | Folder scanning, tags, and artwork |
+| `index.rs` | Incremental SQLite index |
+| `watch.rs` | Folder watching |
+| `storage.rs` | Reading and writing JSON, with backups |
+| `playlists.rs` | User playlists and queue editing |
+| `stats.rs` | Listening history and statistics page |
+| `cache.rs` | Offline audio cache and its settings screen |
+| `cover.rs` | Artwork processing and dominant color |
+| `lyrics.rs` | Plain and LRC lyrics parsing |
 
-### Integrações
+### Integrations
 
-| Módulo | Responsabilidade |
+| Module | Responsibility |
 |---|---|
-| `ytmusic.rs` | Busca (consultas em paralelo e sugestões rápidas), navegação, conta e streaming (via `rustypipe`) |
-| `ytwrite.rs` | Curtir, salvar e seguir na conta |
-| `bin/velqor-login.rs` | Janela de login (WebView) que captura a sessão |
-| `discord.rs` | Rich Presence via IPC local |
-| `mpris.rs` | Interface MPRIS |
+| `ytmusic.rs` | Search (parallel queries and fast suggestions), navigation, account, and streaming (via `rustypipe`) |
+| `ytwrite.rs` | Like, save, and follow on the account |
+| `tray.rs` | Tray icon (StatusNotifierItem) and single-instance handling |
+| `bin/velqor-login.rs` | Login window (WebView) that captures the session |
+| `discord.rs` | Rich Presence via local IPC |
+| `mpris.rs` | MPRIS interface |
 
-### Diagnóstico
+### Diagnostics
 
-| Módulo | Responsabilidade |
+| Module | Responsibility |
 |---|---|
-| `bench.rs` | Medições de inicialização, memória e visualizador |
+| `logger.rs` | File logging with rotation, panic hook, and UI watchdog |
+| `bench.rs` | Startup, memory, and visualizer measurements |
 
-## Desenvolvimento
+## Development
 
 ```sh
-cargo test                                   # testes
-./target/release/velqor --bench              # tempos de inicialização e memória, sem abrir a janela
-./target/release/velqor --bench-spectrum     # custo por frame do visualizador
+cargo test                                   # tests
+./target/release/velqor --bench              # startup and memory timings, without opening the window
+./target/release/velqor --bench-spectrum     # per-frame cost of the visualizer
 ```
 
-## Licença
+## License
 
-GPL-3.0 — veja [LICENSE](LICENSE). A fonte Outfit, incluída em `assets/fonts/`, segue a licença [OFL](assets/fonts/OFL.txt).
+GPL-3.0 — see [LICENSE](LICENSE). The Outfit font, included in `assets/fonts/`, is under the [OFL](assets/fonts/OFL.txt) license.

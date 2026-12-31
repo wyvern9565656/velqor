@@ -110,18 +110,23 @@ impl VelqorApp {
             theme,
         )
         .clicked()
+            && self.browser_cookie_rx.is_none()
         {
-            match ytmusic::import_browser_cookies() {
-                Ok(cookies) => {
-                    self.cookie_input = cookies;
-                    self.cookie_auto_msg = Some(tr("Sessão encontrada. Clique em Conectar.").into());
-                    self.yt_error = None;
-                }
-                Err(err) => {
-                    self.cookie_auto_msg = None;
-                    self.yt_error = Some(err);
-                }
-            }
+            // Ler os cookies de vários navegadores (SQLite, chaves do keyring)
+            // podia levar segundos; acontece fora da thread da interface.
+            let (tx, rx) = channel();
+            self.browser_cookie_rx = Some(rx);
+            self.cookie_auto_msg = Some(tr("Lendo cookies do navegador…").into());
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                let result = ytmusic::import_browser_cookies();
+                crate::log_info!(
+                    "importação de cookies do navegador terminou em {} ms (ok: {})",
+                    started.elapsed().as_millis(),
+                    result.is_ok()
+                );
+                let _ = tx.send(result);
+            });
         }
         text(
             p,

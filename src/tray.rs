@@ -147,7 +147,7 @@ pub fn start() -> Option<Tray> {
         icon: icon(),
     }
     .spawn()
-    .map_err(|err| eprintln!("velqor: sem bandeja ({err}); fechar vai minimizar"))
+    .map_err(|err| crate::log_warn!("sem bandeja ({err}); fechar vai minimizar"))
     .ok();
     Some(Tray {
         rx,

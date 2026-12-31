@@ -2,6 +2,43 @@
 
 use super::*;
 
+/// Inicia a única thread que decodifica capas. Reaproveitar uma thread evita
+/// criar uma arena nova do alocador a cada capa (várias ficavam retidas).
+pub(super) fn start_cover_worker(
+    result_tx: std::sync::mpsc::SyncSender<(String, CoverBitmap)>,
+) -> Sender<CoverJob> {
+    let (job_tx, job_rx) = channel::<CoverJob>();
+    let spawned = std::thread::Builder::new()
+        .name("velqor-covers".into())
+        .spawn(move || {
+            crate::logger::heartbeat();
+            while let Ok(job) = job_rx.recv() {
+                let (id, bitmap) = match job {
+                    CoverJob::Local { id, path } => {
+                        let bytes = library::embedded_cover(&path);
+                        if let Some(bytes) = &bytes {
+                            mpris::cache_art(&id, bytes);
+                        }
+                        let bitmap = bytes.and_then(|b| cover::process_cover(&b, true));
+                        (id, bitmap)
+                    }
+                    CoverJob::Bytes { id, bytes } => {
+                        mpris::cache_art(&id, &bytes);
+                        let bitmap = cover::process_cover(&bytes, !id.starts_with("art-"));
+                        (id, bitmap)
+                    }
+                };
+                if result_tx.send((id, bitmap)).is_err() {
+                    break;
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        crate::log_error!("não consegui iniciar a thread de capas: {err}");
+    }
+    job_tx
+}
+
 impl VelqorApp {
 
     /// Baixa uma imagem qualquer (capa de álbum, foto de artista) usando o
@@ -67,16 +104,9 @@ impl VelqorApp {
                 }
             }
             TrackSource::Local => {
-                let path = track.path.clone();
-                let id = track.id.clone();
-                let tx = self.cover_tx.clone();
-                std::thread::spawn(move || {
-                    let bytes = library::embedded_cover(&path);
-                    if let Some(bytes) = &bytes {
-                        mpris::cache_art(&id, bytes);
-                    }
-                    let bitmap = bytes.and_then(|b| cover::process_cover(&b, true));
-                    let _ = tx.send((id, bitmap));
+                let _ = self.cover_jobs.send(CoverJob::Local {
+                    id: track.id.clone(),
+                    path: track.path.clone(),
                 });
             }
         }
@@ -104,7 +134,36 @@ impl VelqorApp {
             // Reenvia os metadados para incluir a capa recém-baixada.
             self.mpris_track = None;
         }
-        self.covers.insert(id, CoverArt { texture, color });
+        let existed = self.covers.insert(id.clone(), CoverArt { texture, color }).is_some();
+        if !existed {
+            self.cover_order.push_back(id);
+        }
+        self.evict_covers();
+    }
+
+    /// Limita as capas em memória: cada textura com mipmaps ocupa ~1,5 MB de
+    /// vídeo e ficava para sempre no mapa. Mantém as mais recentes e preserva
+    /// a capa da faixa atual; quem for descartado é baixado de novo se voltar
+    /// a aparecer.
+    pub(super) fn evict_covers(&mut self) {
+        // Cada textura 544×544 com mipmaps ocupa ~1,5 MB de vídeo; 64 cobre
+        // com folga as telas visíveis sem segurar centenas de MB em VRAM.
+        const MAX_COVERS: usize = 64;
+        let keep = self.current().map(|t| t.id.clone());
+        let mut guard = 0usize;
+        while self.covers.len() > MAX_COVERS && guard <= self.cover_order.len() {
+            guard += 1;
+            let Some(old) = self.cover_order.pop_front() else {
+                break;
+            };
+            if Some(&old) == keep.as_ref() {
+                self.cover_order.push_back(old);
+                continue;
+            }
+            if self.covers.remove(&old).is_some() {
+                self.cover_accents.remove(&old);
+            }
+        }
     }
 
     pub(super) fn current_cover(&self) -> Option<(egui::TextureHandle, Color32)> {

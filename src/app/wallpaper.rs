@@ -1,6 +1,14 @@
 use eframe::egui;
 use image::AnimationDecoder;
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+
+/// Teto de quadros do GIF na memória de vídeo. O GIF de exemplo tinha 170
+/// quadros: eram ~150 MB de pixels crus decodificados de uma vez mais ~150 MB
+/// de texturas. Acima do teto, quadros são amostrados uniformemente e o tempo
+/// deles é somado ao quadro mantido, preservando a duração do ciclo.
+const MAX_GIF_FRAMES: usize = 48;
 
 pub(crate) struct Wallpaper {
     pub(crate) frames: Vec<egui::TextureHandle>,
@@ -11,35 +19,71 @@ pub(crate) struct Wallpaper {
 
 impl Wallpaper {
     pub(crate) fn load(ctx: &egui::Context, path: &Path) -> Option<Self> {
+        let mut head = [0u8; 16];
+        let read = File::open(path).ok()?.read(&mut head).ok()?;
+        let format = image::guess_format(&head[..read]).ok()?;
+        if format == image::ImageFormat::Gif {
+            return Self::load_gif(ctx, path);
+        }
         let bytes = std::fs::read(path).ok()?;
-        let format = image::guess_format(&bytes).ok()?;
         let mut frames = Vec::new();
         let mut delays = Vec::new();
-        let mut aspect = 16.0 / 9.0;
-        if format == image::ImageFormat::Gif {
-            let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
-            let decoded = decoder.into_frames().collect_frames().ok()?;
-            for (i, frame) in decoded.iter().take(240).enumerate() {
-                let image = frame.buffer();
-                let (w, h) = (image.width(), image.height());
-                if w == 0 || h == 0 { continue; }
-                if i == 0 { aspect = w as f32 / h as f32; }
-                let image = shrink(image.clone(), 1280);
-                let texture = texture_from_image(ctx, format!("wallpaper-{i}"), &image);
-                frames.push(texture);
-                let (num, den) = frame.delay().numer_denom_ms();
-                let secs = if den == 0 { 0.1 } else { num as f32 / den as f32 / 1000.0 };
-                delays.push(secs.clamp(0.02, 10.0));
-            }
-        } else {
-            let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
-            if image.width() == 0 || image.height() == 0 { return None; }
-            aspect = image.width() as f32 / image.height() as f32;
-            let image = shrink(image, 1920);
-            frames.push(texture_from_image(ctx, "wallpaper-0".into(), &image));
-            delays.push(0.0);
+        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        if image.width() == 0 || image.height() == 0 { return None; }
+        let aspect = image.width() as f32 / image.height() as f32;
+        let image = shrink(image, 1920);
+        frames.push(texture_from_image(ctx, "wallpaper-0".into(), &image));
+        delays.push(0.0);
+        let total = delays.iter().sum::<f32>().max(0.0);
+        Some(Self { frames, delays, total, aspect })
+    }
+
+    /// Decodifica o GIF quadro a quadro (sem `collect_frames`, que segurava todos
+    /// os quadros crus de uma vez) e mantém no máximo `MAX_GIF_FRAMES` texturas.
+    fn load_gif(ctx: &egui::Context, path: &Path) -> Option<Self> {
+        let total_frames = count_gif_frames(path)?;
+        if total_frames == 0 {
+            return None;
         }
-        if frames.is_empty() { return None; }
+        let stride = (total_frames + MAX_GIF_FRAMES - 1) / MAX_GIF_FRAMES;
+        let file = File::open(path).ok()?;
+        let decoder = image::codecs::gif::GifDecoder::new(BufReader::new(file)).ok()?;
+        let mut frames = Vec::new();
+        let mut delays: Vec<f32> = Vec::new();
+        let mut aspect = 16.0 / 9.0;
+        let mut pending = 0.0f32;
+        let mut index = 0usize;
+        for frame in decoder.into_frames() {
+            let Ok(frame) = frame else { break; };
+            let (num, den) = frame.delay().numer_denom_ms();
+            let secs = if den == 0 { 0.1 } else { num as f32 / den as f32 / 1000.0 };
+            pending += secs.clamp(0.02, 10.0);
+            let (w, h) = (frame.buffer().width(), frame.buffer().height());
+            if w == 0 || h == 0 {
+                index += 1;
+                continue;
+            }
+            if index == 0 {
+                aspect = w as f32 / h as f32;
+            }
+            if index % stride == 0 && frames.len() < MAX_GIF_FRAMES {
+                let image = shrink(frame.into_buffer(), 1280);
+                let texture = texture_from_image(ctx, format!("wallpaper-{}", frames.len()), &image);
+                frames.push(texture);
+                delays.push(pending.clamp(0.02, 30.0));
+                pending = 0.0;
+            }
+            index += 1;
+        }
+        if frames.is_empty() {
+            return None;
+        }
+        // Quadros pulados no fim do ciclo continuam valendo no último quadro.
+        if pending > 0.0 {
+            if let Some(last) = delays.last_mut() {
+                *last = (*last + pending).clamp(0.02, 30.0);
+            }
+        }
         let total = delays.iter().sum::<f32>().max(0.0);
         Some(Self { frames, delays, total, aspect })
     }
@@ -53,6 +97,63 @@ impl Wallpaper {
         }
         (0, self.delays.first().copied().unwrap_or(0.1))
     }
+}
+
+/// Conta quadros de um GIF pulando os blocos sem decodificar os pixels. Serve
+/// para escolher o passo de amostragem sem precisar decodificar o arquivo duas
+/// vezes.
+fn count_gif_frames(path: &Path) -> Option<usize> {
+    let mut file = BufReader::new(File::open(path).ok()?);
+    let mut header = [0u8; 13];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..3] != b"GIF" {
+        return None;
+    }
+    let packed = header[10];
+    if packed & 0x80 != 0 {
+        let table = 3usize << ((packed & 0x07) + 1);
+        file.seek(SeekFrom::Current(table as i64)).ok()?;
+    }
+    let skip_blocks = |file: &mut BufReader<File>| -> Option<()> {
+        loop {
+            let mut len = [0u8; 1];
+            file.read_exact(&mut len).ok()?;
+            if len[0] == 0 {
+                return Some(());
+            }
+            file.seek(SeekFrom::Current(len[0] as i64)).ok()?;
+        }
+    };
+    let mut count = 0usize;
+    loop {
+        let mut kind = [0u8; 1];
+        if file.read_exact(&mut kind).is_err() {
+            break;
+        }
+        match kind[0] {
+            0x3B => break,
+            0x21 => {
+                let mut label = [0u8; 1];
+                file.read_exact(&mut label).ok()?;
+                skip_blocks(&mut file)?;
+            }
+            0x2C => {
+                let mut desc = [0u8; 9];
+                file.read_exact(&mut desc).ok()?;
+                count += 1;
+                let local = desc[8];
+                if local & 0x80 != 0 {
+                    let table = 3usize << ((local & 0x07) + 1);
+                    file.seek(SeekFrom::Current(table as i64)).ok()?;
+                }
+                let mut lzw = [0u8; 1];
+                file.read_exact(&mut lzw).ok()?;
+                skip_blocks(&mut file)?;
+            }
+            _ => break,
+        }
+    }
+    Some(count)
 }
 
 fn shrink(image: image::RgbaImage, max_dim: u32) -> image::RgbaImage {

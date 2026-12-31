@@ -89,13 +89,15 @@ impl VelqorApp {
                     return;
                 }
                 // Fila real (reordenável) ou, sem fila, o histórico recente.
+                // A fila não é clonada inteira a cada quadro: `show_rows` só
+                // entrega as linhas visíveis e cada uma busca sua faixa.
                 let from_tracks = !self.tracks.is_empty();
                 let queue: Vec<Track> = if from_tracks {
-                    self.tracks.clone()
+                    Vec::new()
                 } else {
                     self.history_tracks.iter().take(60).cloned().collect()
                 };
-                let total = queue.len();
+                let total = if from_tracks { self.tracks.len() } else { queue.len() };
                 let mut play: Option<usize> = None;
                 let mut remove: Option<usize> = None;
                 let mut ctx_req: Option<(usize, Pos2)> = None;
@@ -103,38 +105,48 @@ impl VelqorApp {
                 let mut drag_to = self.queue_drop;
                 let mut drop_move: Option<(usize, usize)> = None;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    ui.set_width(width);
+                    // Pinta com o recorte do scroll: nada vaza para
+                    // fora do painel nem por cima do player.
+                    let p = ui.painter().clone();
+                    let p = &p;
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let (cap, _) =
+                        ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
+                    text(
+                        p,
+                        cap.left_top(),
+                        if from_tracks {
+                            crate::tr_fmt!("{total} na fila · arraste para reordenar", "{total} in queue · drag to reorder", "{total} en la cola · arrastra para reordenar")
+                        } else {
+                            crate::tr_fmt!("{total} tocadas recentemente", "{total} recently played", "{total} reproducidas recientemente")
+                        },
+                        9.0,
+                        Weight::SemiBold,
+                        theme.text_faint,
+                    );
                     egui::ScrollArea::vertical()
                         .id_salt("dock-queue")
                         .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_width(width);
-                            // Pinta com o recorte do scroll: nada vaza para
-                            // fora do painel nem por cima do player.
-                            let p = ui.painter().clone();
-                            let p = &p;
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            let (cap, _) =
-                                ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
-                            text(
-                                p,
-                                cap.left_top(),
-                                if from_tracks {
-                                    crate::tr_fmt!("{total} na fila · arraste para reordenar", "{total} in queue · drag to reorder", "{total} en la cola · arrastra para reordenar")
+                        .show_rows(ui, 44.0, total, |ui, row_range| {
+                    for i in row_range {
+                                let track = if from_tracks {
+                                    match self.tracks.get(i) {
+                                        Some(track) => track.clone(),
+                                        None => continue,
+                                    }
                                 } else {
-                                    crate::tr_fmt!("{total} tocadas recentemente", "{total} recently played", "{total} reproducidas recientemente")
-                                },
-                                9.0,
-                                Weight::SemiBold,
-                                theme.text_faint,
-                            );
-                            for (i, track) in queue.iter().enumerate() {
+                                    match queue.get(i) {
+                                        Some(track) => track.clone(),
+                                        None => continue,
+                                    }
+                                };
+                                let track = &track;
                                 let (row, resp) = ui.allocate_exact_size(
                                     Vec2::new(width, 44.0),
                                     Sense::click_and_drag(),
                                 );
-                                if row.intersects(ui.clip_rect()) {
-                                    self.ensure_cover(track);
-                                }
+                                self.ensure_cover(track);
                                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                                 let playing = self
                                     .playback
@@ -277,18 +289,18 @@ impl VelqorApp {
                                     }
                                 }
                             }
-                            if from_tracks && drag_from.is_some() {
-                                if ui.input(|inp| inp.pointer.any_released()) {
-                                    if let (Some(from), Some(to)) = (drag_from, drag_to) {
-                                        if from != to {
-                                            drop_move = Some((from, to));
-                                        }
-                                    }
-                                    drag_from = None;
-                                    drag_to = None;
+                    });
+                    if from_tracks && drag_from.is_some() {
+                        if ui.input(|inp| inp.pointer.any_released()) {
+                            if let (Some(from), Some(to)) = (drag_from, drag_to) {
+                                if from != to {
+                                    drop_move = Some((from, to));
                                 }
                             }
-                        });
+                            drag_from = None;
+                            drag_to = None;
+                        }
+                    }
                 });
                 self.queue_drag = drag_from;
                 self.queue_drop = drag_to;
