@@ -138,14 +138,14 @@ impl VelqorApp {
         if !existed {
             self.cover_order.push_back(id);
         }
-        self.evict_covers();
+        self.evict_covers(ctx);
     }
 
     /// Limita as capas em memória: cada textura com mipmaps ocupa ~1,5 MB de
     /// vídeo e ficava para sempre no mapa. Mantém as mais recentes e preserva
     /// a capa da faixa atual; quem for descartado é baixado de novo se voltar
     /// a aparecer.
-    pub(super) fn evict_covers(&mut self) {
+    pub(super) fn evict_covers(&mut self, ctx: &egui::Context) {
         // Cada textura 544×544 com mipmaps ocupa ~1,5 MB de vídeo; 64 cobre
         // com folga as telas visíveis sem segurar centenas de MB em VRAM.
         const MAX_COVERS: usize = 64;
@@ -160,7 +160,11 @@ impl VelqorApp {
                 self.cover_order.push_back(old);
                 continue;
             }
-            if self.covers.remove(&old).is_some() {
+            if let Some(cover) = self.covers.remove(&old) {
+                // Libera a textura da GPU; só remover do HashMap não devolve a
+                // memória de vídeo.
+                let mgr = ctx.tex_manager();
+                (*mgr).write().free(cover.texture.id());
                 self.cover_accents.remove(&old);
             }
         }

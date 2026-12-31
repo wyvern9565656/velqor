@@ -328,11 +328,7 @@ impl AudioPlayer {
             return;
         }
         self.sink.stop();
-        if let Ok(sink) = Sink::try_new(&self.handle) {
-            sink.pause();
-            sink.set_speed(self.speed.get());
-            self.sink = Arc::new(sink);
-        }
+        self.sink.clear();
         if let Ok(mut analyzer) = self.analyzer.lock() {
             analyzer.clear();
         }
@@ -350,14 +346,12 @@ impl AudioPlayer {
     pub fn load(&mut self, path: &Path) -> bool {
         self.loaded = false;
         self.decoded_duration = None;
+        // Reutiliza o sink existente em vez de criar um novo a cada faixa.
+        // Criar sink novo a cada troca de música é um overhead desnecessário
+        // do rodio e pode causar estalos ou atrasos mínimos.
         self.sink.stop();
-        if let Ok(sink) = Sink::try_new(&self.handle) {
-            sink.set_speed(self.speed.get());
-            self.sink = Arc::new(sink);
-        } else {
-            crate::log_warn!("não consegui recriar o sink ao carregar {}", path.display());
-            return false;
-        }
+        self.sink.clear();
+        self.sink.set_speed(self.speed.get());
         if let Ok(mut analyzer) = self.analyzer.lock() {
             analyzer.clear();
         }
@@ -394,14 +388,10 @@ impl AudioPlayer {
     pub fn load_stream(&mut self, part: &Path, final_path: &Path) -> bool {
         self.loaded = false;
         self.decoded_duration = None;
+        // Reutiliza o sink existente em vez de criar um novo a cada faixa.
         self.sink.stop();
-        if let Ok(sink) = Sink::try_new(&self.handle) {
-            sink.set_speed(self.speed.get());
-            self.sink = Arc::new(sink);
-        } else {
-            crate::log_warn!("não consegui recriar o sink ao transmir {}", part.display());
-            return false;
-        }
+        self.sink.clear();
+        self.sink.set_speed(self.speed.get());
         if let Ok(mut analyzer) = self.analyzer.lock() {
             analyzer.clear();
         }

@@ -209,7 +209,7 @@ pub fn load_settings() -> AppSettings {
 }
 
 pub fn save_settings(settings: &AppSettings) {
-    write_json(&config_dir().join("settings.json"), settings);
+    write_json_async(&config_dir().join("settings.json"), settings);
 }
 
 pub fn load_history() -> Vec<Track> {
