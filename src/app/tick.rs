@@ -237,59 +237,28 @@ impl VelqorApp {
             }
         }
 
-        if let Some(wallpaper) = &self.wallpaper {
-            if wallpaper.frames.len() > 1 {
-                let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
-                let (_, remaining) = wallpaper.frame_at(elapsed);
-                ctx.request_repaint_after(Duration::from_secs_f32(remaining.max(0.016)));
-            }
-        }
-
         {
             let _slow = crate::logger::slow("tick.sync_mpris", 40);
             self.sync_mpris();
         }
 
         let busy = self.yt_loading || self.stream_pending.is_some();
-        let wallpaper_animating = self.wallpaper.as_ref().map_or(false, |w| w.frames.len() > 1);
-        let needs_frequent_repaint = self.playback.playing || busy || wallpaper_animating || viz_on;
 
-        if !visible {
-            // Janela oculta: mantém reprodução e MPRIS vivos, mas sem pressa.
-            ctx.request_repaint_after(Duration::from_millis(500));
-        } else if needs_frequent_repaint {
-            // Se o wallpaper está animando, respeita o tempo do próximo frame
-            // em vez de um FPS fixo, evitando "show de slide".
-            if wallpaper_animating {
-                if let Some(wallpaper) = &self.wallpaper {
-                    let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
-                    let (_, remaining) = wallpaper.frame_at(elapsed);
-                    ctx.request_repaint_after(Duration::from_secs_f32(remaining.max(0.016)));
-                } else {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
-                }
-            } else {
-                // FPS limitado (0 = automático, até 60). Sem foco cai para 20,
-                // e sem visualizador o progresso da faixa fica liso com 20.
-                let mut fps = if !viz_on {
-                    20
-                } else if viz_fps == 0 {
-                    60
-                } else {
-                    viz_fps
-                };
+        let mut wait = Duration::from_millis(500);
+        if visible {
+            if self.playback.playing || busy || viz_on {
+                let mut fps = if !viz_on { 20 } else if viz_fps == 0 { 60 } else { viz_fps };
                 if !focused {
                     fps = fps.min(20);
                 }
-                ctx.request_repaint_after(Duration::from_secs_f64(1.0 / fps as f64));
+                wait = Duration::from_secs_f64(1.0 / fps as f64);
             }
-        } else {
-            // Nada tocando, sem wallpaper animado, sem visualizador, sem rede:
-            // repinte só quando o usuário interagir. 500ms é suficiente para não
-            // parecer travado e não acionar o watchdog, mas ainda reduz a
-            // quantidade de despertares da UI em 4x comparado aos 33-60ms de
-            // reprodução ativa.
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            if let Some(w) = self.wallpaper.as_ref().filter(|w| w.frames.len() > 1) {
+                let elapsed = (ctx.input(|i| i.time) - self.wallpaper_started) as f32;
+                let (_, remaining) = w.frame_at(elapsed);
+                wait = wait.min(Duration::from_secs_f32(remaining.max(0.016)));
+            }
         }
+        ctx.request_repaint_after(wait);
     }
 }

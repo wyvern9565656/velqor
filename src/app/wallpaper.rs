@@ -1,14 +1,13 @@
 use eframe::egui;
-use image::AnimationDecoder;
+use image::{AnimationDecoder, ImageDecoder};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// Teto de quadros do GIF na memória de vídeo. O GIF de exemplo tinha 170
-/// quadros: eram ~150 MB de pixels crus decodificados de uma vez mais ~150 MB
-/// de texturas. Acima do teto, quadros são amostrados uniformemente e o tempo
-/// deles é somado ao quadro mantido, preservando a duração do ciclo.
-const MAX_GIF_FRAMES: usize = 48;
+/// Orçamento de memória para quadros de GIF na VRAM (~180 MB).
+const GIF_BUDGET: usize = 180 * 1024 * 1024;
+/// Dimensão máxima (largura ou altura) para quadros de GIF.
+const GIF_MAX_DIM: u32 = 960;
 
 pub(crate) struct Wallpaper {
     pub(crate) frames: Vec<egui::TextureHandle>,
@@ -39,15 +38,21 @@ impl Wallpaper {
     }
 
     /// Decodifica o GIF quadro a quadro (sem `collect_frames`, que segurava todos
-    /// os quadros crus de uma vez) e mantém no máximo `MAX_GIF_FRAMES` texturas.
+    /// os quadros crus de uma vez) e limita os quadros por orçamento de memória
+    /// em vez de quantidade fixa, preservando a fluência da animação.
     fn load_gif(ctx: &egui::Context, path: &Path) -> Option<Self> {
         let total_frames = count_gif_frames(path)?;
         if total_frames == 0 {
             return None;
         }
-        let stride = (total_frames + MAX_GIF_FRAMES - 1) / MAX_GIF_FRAMES;
         let file = File::open(path).ok()?;
         let decoder = image::codecs::gif::GifDecoder::new(BufReader::new(file)).ok()?;
+        let (w, h) = decoder.dimensions();
+        let scale = (GIF_MAX_DIM as f32 / w.max(h).max(1) as f32).min(1.0);
+        let frame_bytes = ((w as f32 * scale) as usize).max(1)
+            * ((h as f32 * scale) as usize).max(1) * 4;
+        let max_frames = (GIF_BUDGET / frame_bytes).clamp(1, 600);
+        let stride = total_frames.div_ceil(max_frames).max(1);
         let mut frames = Vec::new();
         let mut delays: Vec<f32> = Vec::new();
         let mut aspect = 16.0 / 9.0;
@@ -66,8 +71,8 @@ impl Wallpaper {
             if index == 0 {
                 aspect = w as f32 / h as f32;
             }
-            if index % stride == 0 && frames.len() < MAX_GIF_FRAMES {
-                let image = shrink(frame.into_buffer(), 1280);
+            if index % stride == 0 && frames.len() < max_frames {
+                let image = shrink(frame.into_buffer(), GIF_MAX_DIM);
                 let texture = texture_from_image(ctx, format!("wallpaper-{}", frames.len()), &image);
                 frames.push(texture);
                 delays.push(pending.clamp(0.02, 30.0));
