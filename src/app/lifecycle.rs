@@ -42,6 +42,7 @@ impl VelqorApp {
         self.applied_font = self.settings.font_family.clone();
         self.applied_scale = 1.0;
         self.logo_mark = load_logo(ctx);
+        self.side.release();
         self.covers.clear();
         self.cover_accents.clear();
         self.cover_order.clear();
@@ -90,6 +91,7 @@ impl VelqorApp {
         // Libera o que só serve para desenhar.
         self.wallpaper = None;
         self.wallpaper_rx = None;
+        self.side.release();
         self.covers.clear();
         self.cover_accents.clear();
         self.cover_order.clear();

@@ -296,8 +296,45 @@ pub enum PanelStyle {
     Amoled,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum WidgetKind {
+    #[default]
+    Clock,
+    Image,
+    Disc,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum ImageFrame {
+    #[default]
+    Plain,
+    Polaroid,
+    Heart,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum ClockStyle {
+    #[default]
+    Digital,
+    Analog,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SideWidget {
+    pub kind: WidgetKind,
+    pub frame: ImageFrame,
+    pub clock: ClockStyle,
+    pub image: Option<PathBuf>,
+    pub image2: Option<PathBuf>,
+    pub caption: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
+    /// Widgets das páginas de lista; vazio = a lista usa a largura toda.
+    #[serde(default)]
+    pub side_widgets: Vec<SideWidget>,
     #[serde(default)]
     pub close_action: CloseAction,
     #[serde(default)]
@@ -492,6 +529,7 @@ impl Default for AppSettings {
             saved_collections: Vec::new(),
             followed_artists: Vec::new(),
             liked_migrated: false,
+            side_widgets: Vec::new(),
             dynamic_colors: true,
             logo_color: None,
             language: crate::i18n::Lang::detect().code().to_string(),

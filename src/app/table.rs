@@ -7,9 +7,8 @@ impl VelqorApp {
 
     pub(super) fn draw_table(&mut self, ui: &mut Ui, screen: Rect, main_top: f32, main_h: f32, theme: &Theme) {
         let left = screen.left() + CONTENT_X;
-        let content_w = (screen.right() - RIGHT_PAD - left).max(320.0);
-        let col_w = (content_w * 0.29).clamp(200.0, 248.0);
-        let table_x = if screen.width() < 1050.0 {
+        let col_w = side_widgets::column_width(screen);
+        let table_x = if !self.has_side_column(screen) {
             left
         } else {
             left + col_w + 44.0

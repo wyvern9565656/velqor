@@ -51,6 +51,7 @@ mod panels;
 mod personalize;
 mod player;
 mod search_page;
+mod side_widgets;
 mod settings_window;
 mod table;
 mod tick;
@@ -242,6 +243,7 @@ pub struct VelqorApp {
     pub(crate) pending_playlist_track: Option<Track>,
     pub(crate) ctx_menu: Option<CtxMenu>,
     /// Arrasto de reordenação da fila.
+    pub(crate) side: side_widgets::SideState,
     pub(crate) queue_drag: Option<usize>,
     pub(crate) queue_drop: Option<usize>,
     /// Estado do seletor de cor nativo (acento).
@@ -482,6 +484,7 @@ impl VelqorApp {
             playlist_dialog_focused: false,
             pending_playlist_track: None,
             ctx_menu: None,
+            side: Default::default(),
             queue_drag: None,
             queue_drop: None,
             settings,
@@ -681,7 +684,7 @@ impl eframe::App for VelqorApp {
             }
             Page::Stats => self.draw_stats_page(ui, screen, content_top, main_h, &theme),
             Page::Local | Page::Liked | Page::History | Page::Offline => {
-                self.draw_now_playing(ui, screen, content_top, main_h, &theme);
+                self.draw_side_widgets(ui, screen, content_top, main_h, &theme);
                 self.draw_table(ui, screen, content_top, main_h, &theme);
             }
         }
@@ -697,6 +700,7 @@ impl eframe::App for VelqorApp {
         if self.immersive {
             self.draw_immersive(ui, screen, &theme);
         }
+        self.draw_widget_editor(&ctx);
         self.draw_context_menu(&ctx, &theme);
         self.draw_playlist_dialog(&ctx, &theme);
 

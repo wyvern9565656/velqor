@@ -18,11 +18,21 @@ pub(crate) struct Wallpaper {
 
 impl Wallpaper {
     pub(crate) fn load(ctx: &egui::Context, path: &Path) -> Option<Self> {
+        Self::load_with(ctx, path, 1920, GIF_BUDGET)
+    }
+
+    /// Como `load`, com limites próprios (os widgets usam menos memória).
+    pub(crate) fn load_with(
+        ctx: &egui::Context,
+        path: &Path,
+        max_dim: u32,
+        budget: usize,
+    ) -> Option<Self> {
         let mut head = [0u8; 16];
         let read = File::open(path).ok()?.read(&mut head).ok()?;
         let format = image::guess_format(&head[..read]).ok()?;
         if format == image::ImageFormat::Gif {
-            return Self::load_gif(ctx, path);
+            return Self::load_gif(ctx, path, max_dim.min(GIF_MAX_DIM), budget);
         }
         let bytes = std::fs::read(path).ok()?;
         let mut frames = Vec::new();
@@ -30,7 +40,7 @@ impl Wallpaper {
         let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
         if image.width() == 0 || image.height() == 0 { return None; }
         let aspect = image.width() as f32 / image.height() as f32;
-        let image = shrink(image, 1920);
+        let image = shrink(image, max_dim);
         frames.push(texture_from_image(ctx, "wallpaper-0".into(), &image));
         delays.push(0.0);
         let total = delays.iter().sum::<f32>().max(0.0);
@@ -40,7 +50,12 @@ impl Wallpaper {
     /// Decodifica o GIF quadro a quadro (sem `collect_frames`, que segurava todos
     /// os quadros crus de uma vez) e limita os quadros por orçamento de memória
     /// em vez de quantidade fixa, preservando a fluência da animação.
-    fn load_gif(ctx: &egui::Context, path: &Path) -> Option<Self> {
+    fn load_gif(
+        ctx: &egui::Context,
+        path: &Path,
+        max_dim: u32,
+        budget: usize,
+    ) -> Option<Self> {
         let total_frames = count_gif_frames(path)?;
         if total_frames == 0 {
             return None;
@@ -48,10 +63,10 @@ impl Wallpaper {
         let file = File::open(path).ok()?;
         let decoder = image::codecs::gif::GifDecoder::new(BufReader::new(file)).ok()?;
         let (w, h) = decoder.dimensions();
-        let scale = (GIF_MAX_DIM as f32 / w.max(h).max(1) as f32).min(1.0);
+        let scale = (max_dim as f32 / w.max(h).max(1) as f32).min(1.0);
         let frame_bytes = ((w as f32 * scale) as usize).max(1)
             * ((h as f32 * scale) as usize).max(1) * 4;
-        let max_frames = (GIF_BUDGET / frame_bytes).clamp(1, 600);
+        let max_frames = (budget / frame_bytes).clamp(1, 600);
         let stride = total_frames.div_ceil(max_frames).max(1);
         let mut frames = Vec::new();
         let mut delays: Vec<f32> = Vec::new();
@@ -72,7 +87,7 @@ impl Wallpaper {
                 aspect = w as f32 / h as f32;
             }
             if index % stride == 0 && frames.len() < max_frames {
-                let image = shrink(frame.into_buffer(), GIF_MAX_DIM);
+                let image = shrink(frame.into_buffer(), max_dim);
                 let texture = texture_from_image(ctx, format!("wallpaper-{}", frames.len()), &image);
                 frames.push(texture);
                 delays.push(pending.clamp(0.02, 30.0));
